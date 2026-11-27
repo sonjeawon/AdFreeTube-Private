@@ -72,18 +72,28 @@
     }
   }
 
+  // 본 영상 플레이어의 video만 찾음 (피드 미리보기 영상은 제외)
   function mainVideo() {
-    var vids = document.querySelectorAll('video');
-    for (var i = 0; i < vids.length; i++) {
-      if (!vids[i].paused) return vids[i];
-    }
-    return document.querySelector('#movie_player video, .html5-video-player video') || vids[0] || null;
+    return document.querySelector('.html5-main-video') ||
+      document.querySelector('#movie_player video') ||
+      document.querySelector('ytmusic-player video') || null;
+  }
+
+  function isMain(v) {
+    return !!v && v === mainVideo();
   }
 
   window.__aftPip = function (on) {
     document.documentElement.classList.toggle('aft-pip', !!on);
     markAncestors(!!on);
-    if (on) window.scrollTo(0, 0);
+    if (on) {
+      window.scrollTo(0, 0);
+      var main = mainVideo();
+      var vids = document.querySelectorAll('video');
+      for (var i = 0; i < vids.length; i++) {
+        if (vids[i] !== main && !vids[i].paused) { try { vids[i].pause(); } catch (e) {} }
+      }
+    }
   };
 
   // ---------- 3. 영상 광고 건너뛰기 ----------
@@ -101,8 +111,12 @@
     document.addEventListener(name, function () { lastTouch = Date.now(); }, true);
   });
 
+  var lastResume = 0;
   function resumeIfNeeded(v) {
-    if (!v || !bg || !wantPlay || !v.paused || v.ended) return;
+    if (!isMain(v) || !bg || !wantPlay || !v.paused || v.ended) return;
+    var now = Date.now();
+    if (now - lastResume < 1000) return; // 멈춤/재생이 계속 반복되지 않게 1초에 한 번만
+    lastResume = now;
     try { var p = v.play(); if (p && p.catch) p.catch(function () {}); } catch (e) {}
   }
 
@@ -124,8 +138,12 @@
   function hookVideo(v) {
     if (v.__aftHooked) return;
     v.__aftHooked = true;
-    v.addEventListener('playing', function () { wantPlay = true; report(true); });
+    v.addEventListener('playing', function () {
+      if (!isMain(v)) return;
+      wantPlay = true; report(true);
+    });
     v.addEventListener('pause', function () {
+      if (!isMain(v)) return;
       if (bg && wantPlay && Date.now() - lastTouch > 1500) {
         // 사용자가 누른 게 아닌데 멈춤 → 백그라운드라서 멈춘 것이므로 다시 재생
         setTimeout(function () { resumeIfNeeded(v); }, 50);
@@ -134,7 +152,10 @@
       wantPlay = false;
       report(false);
     });
-    v.addEventListener('ended', function () { wantPlay = false; report(false); });
+    v.addEventListener('ended', function () {
+      if (!isMain(v)) return;
+      wantPlay = false; report(false);
+    });
   }
 
 
@@ -144,7 +165,7 @@
     var videos = document.querySelectorAll('video');
     for (var i = 0; i < videos.length; i++) hookVideo(videos[i]);
     var adPlayer = document.querySelector('.ad-showing, .ad-interrupting');
-    var v = (adPlayer && adPlayer.querySelector('video')) || videos[0];
+    var v = (adPlayer && adPlayer.querySelector('video')) || mainVideo();
 
     var skip = document.querySelector(SKIP_BUTTONS);
     if (skip) { try { skip.click(); } catch (e) {} }
