@@ -6,11 +6,15 @@ import android.app.PictureInPictureParams;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
+import android.graphics.Outline;
 import android.os.Build;
 import android.os.Bundle;
 import android.util.Rational;
+import android.util.TypedValue;
+import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.ViewOutlineProvider;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.webkit.CookieManager;
@@ -22,6 +26,7 @@ import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
+import android.widget.TextView;
 
 import androidx.webkit.UserAgentMetadata;
 import androidx.webkit.WebSettingsCompat;
@@ -42,7 +47,17 @@ public class MainActivity extends Activity {
     private View customView;
     private WebChromeClient.CustomViewCallback customViewCallback;
     private String injectJs = "";
-    private volatile boolean playing = false;
+    private volatile boolean playing = false;      // 큰 화면 영상 재생 중
+    private volatile boolean miniPlaying = false;  // 미니 플레이어 재생 중
+
+    // 앱 안 미니 플레이어
+    private FrameLayout miniBox;
+    private WebView miniWeb;
+    private View miniOverlay;
+    private TextView miniClose;
+    private String miniUrl;
+    private int miniFullW, miniFullH;
+    private volatile float mvx, mvy, mvw, mvh;
     // 영상 위치 (WebView 안 픽셀 좌표) - JS가 계속 알려줌
     private volatile float vx, vy, vw, vh;
     private int fullW, fullH;
@@ -57,6 +72,10 @@ public class MainActivity extends Activity {
         root = new FrameLayout(this);
         root.setBackgroundColor(0xFF000000);
         setContentView(root);
+        // PIP 창 크기를 바꿀 때마다 영상이 창에 꽉 맞게 다시 계산
+        root.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
+            if (pipZoomed) applyZoom();
+        });
 
         injectJs = loadAsset("inject.js");
 
@@ -64,82 +83,10 @@ public class MainActivity extends Activity {
         root.addView(webView, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-        WebSettings s = webView.getSettings();
-        s.setJavaScriptEnabled(true);
-        s.setDomStorageEnabled(true);
-        s.setMediaPlaybackRequiresUserGesture(false);
-        // WebView 표시("; wv")를 빼서 일반 모바일 크롬처럼 보이게 함
-        String ua = s.getUserAgentString()
-                .replace("; wv", "")
-                .replaceAll("Version/\\d+\\.\\d+ ", "");
-        s.setUserAgentString(ua);
         if (BuildConfig.DESKTOP) {
-            // 유튜브 뮤직은 폰 브라우저로 접속하면 일반 유튜브로 보내버려서 PC 크롬처럼 접속
-            java.util.regex.Matcher m = java.util.regex.Pattern
-                    .compile("Chrome/[\\d.]+").matcher(ua);
-            String chrome = m.find() ? m.group() : "Chrome/131.0.0.0";
-            s.setUserAgentString("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
-                    + "(KHTML, like Gecko) " + chrome + " Safari/537.36");
-            // 브라우저가 따로 보내는 "안드로이드 폰" 정보(Client Hints)도 PC로 바꿈
-            if (WebViewFeature.isFeatureSupported(WebViewFeature.USER_AGENT_METADATA)) {
-                try {
-                    UserAgentMetadata old = WebSettingsCompat.getUserAgentMetadata(s);
-                    UserAgentMetadata md = new UserAgentMetadata.Builder()
-                            .setBrandVersionList(old.getBrandVersionList())
-                            .setFullVersion(old.getFullVersion())
-                            .setPlatform("Linux")
-                            .setPlatformVersion("6.1.0")
-                            .setArchitecture("x86")
-                            .setModel("")
-                            .setMobile(false)
-                            .build();
-                    WebSettingsCompat.setUserAgentMetadata(s, md);
-                } catch (Exception ignored) {
-                }
-            }
             injectJs = "window.__aftDesktop=true;" + injectJs;
         }
-
-        // 요청마다 붙는 "앱 안의 브라우저" 표시(X-Requested-With 헤더)를 안 보냄
-        if (WebViewFeature.isFeatureSupported(WebViewFeature.REQUESTED_WITH_HEADER_ALLOW_LIST)) {
-            try {
-                WebSettingsCompat.setRequestedWithHeaderOriginAllowList(s, Collections.emptySet());
-            } catch (Exception ignored) {
-            }
-        }
-
-        CookieManager.getInstance().setAcceptCookie(true);
-        CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true);
-
-        webView.addJavascriptInterface(new Bridge(), "AFT");
-
-        if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
-            WebViewCompat.addDocumentStartJavaScript(webView, injectJs, Collections.singleton("*"));
-        }
-
-        webView.setWebViewClient(new WebViewClient() {
-            @Override
-            public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
-                if (AdFilter.isAd(request.getUrl())) {
-                    return new WebResourceResponse("text/plain", "utf-8",
-                            new ByteArrayInputStream(new byte[0]));
-                }
-                return null;
-            }
-
-            @Override
-            public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
-                String scheme = request.getUrl().getScheme();
-                // http/https 는 앱 안에서 열고, intent:// 같은 외부 앱 호출은 무시
-                return !("http".equals(scheme) || "https".equals(scheme));
-            }
-
-            @Override
-            public void onPageFinished(WebView view, String url) {
-                // 문서 시작 주입이 안 되는 구형 WebView 대비 (스크립트 안에 중복 실행 방지 있음)
-                view.evaluateJavascript(injectJs, null);
-            }
-        });
+        setupWebView(webView, new Bridge(), injectJs);
 
         chromeClient = new WebChromeClient() {
             @Override
@@ -185,11 +132,89 @@ public class MainActivity extends Activity {
         }
     }
 
+    private void setupWebView(WebView w, Object bridge, String js) {
+        WebSettings s = w.getSettings();
+        s.setJavaScriptEnabled(true);
+        s.setDomStorageEnabled(true);
+        s.setMediaPlaybackRequiresUserGesture(false);
+        // WebView 표시("; wv")를 빼서 일반 모바일 크롬처럼 보이게 함
+        String ua = s.getUserAgentString()
+                .replace("; wv", "")
+                .replaceAll("Version/\\d+\\.\\d+ ", "");
+        s.setUserAgentString(ua);
+        if (BuildConfig.DESKTOP) {
+            // 유튜브 뮤직은 폰 브라우저로 접속하면 일반 유튜브로 보내버려서 PC 크롬처럼 접속
+            java.util.regex.Matcher m = java.util.regex.Pattern
+                    .compile("Chrome/[\\d.]+").matcher(ua);
+            String chrome = m.find() ? m.group() : "Chrome/131.0.0.0";
+            s.setUserAgentString("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
+                    + "(KHTML, like Gecko) " + chrome + " Safari/537.36");
+            // 브라우저가 따로 보내는 "안드로이드 폰" 정보(Client Hints)도 PC로 바꿈
+            if (WebViewFeature.isFeatureSupported(WebViewFeature.USER_AGENT_METADATA)) {
+                try {
+                    UserAgentMetadata old = WebSettingsCompat.getUserAgentMetadata(s);
+                    UserAgentMetadata md = new UserAgentMetadata.Builder()
+                            .setBrandVersionList(old.getBrandVersionList())
+                            .setFullVersion(old.getFullVersion())
+                            .setPlatform("Linux")
+                            .setPlatformVersion("6.1.0")
+                            .setArchitecture("x86")
+                            .setModel("")
+                            .setMobile(false)
+                            .build();
+                    WebSettingsCompat.setUserAgentMetadata(s, md);
+                } catch (Exception ignored) {
+                }
+            }
+        }
+
+        // 요청마다 붙는 "앱 안의 브라우저" 표시(X-Requested-With 헤더)를 안 보냄
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.REQUESTED_WITH_HEADER_ALLOW_LIST)) {
+            try {
+                WebSettingsCompat.setRequestedWithHeaderOriginAllowList(s, Collections.emptySet());
+            } catch (Exception ignored) {
+            }
+        }
+
+        CookieManager.getInstance().setAcceptCookie(true);
+        CookieManager.getInstance().setAcceptThirdPartyCookies(w, true);
+
+        w.addJavascriptInterface(bridge, "AFT");
+
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+            WebViewCompat.addDocumentStartJavaScript(w, js, Collections.singleton("*"));
+        }
+
+        w.setWebViewClient(new WebViewClient() {
+            @Override
+            public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
+                if (AdFilter.isAd(request.getUrl())) {
+                    return new WebResourceResponse("text/plain", "utf-8",
+                            new ByteArrayInputStream(new byte[0]));
+                }
+                return null;
+            }
+
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                String scheme = request.getUrl().getScheme();
+                // http/https 는 앱 안에서 열고, intent:// 같은 외부 앱 호출은 무시
+                return !("http".equals(scheme) || "https".equals(scheme));
+            }
+
+            @Override
+            public void onPageFinished(WebView view, String url) {
+                // 문서 시작 주입이 안 되는 구형 WebView 대비 (스크립트 안에 중복 실행 방지 있음)
+                view.evaluateJavascript(js, null);
+            }
+        });
+    }
+
     // 백그라운드로 가도 webView.onPause()를 부르지 않음 → 소리가 계속 나옴
     @Override
     protected void onPause() {
         super.onPause();
-        webView.evaluateJavascript("window.__aftBg && window.__aftBg(true)", null);
+        evalAll("window.__aftBg && window.__aftBg(true)");
     }
 
     @Override
@@ -211,6 +236,12 @@ public class MainActivity extends Activity {
     private void stopPlayback() {
         pipJustClosed = false;
         webView.evaluateJavascript("window.__aftStop && window.__aftStop()", null);
+        closeMini();
+    }
+
+    private void evalAll(String js) {
+        webView.evaluateJavascript(js, null);
+        if (miniWeb != null) miniWeb.evaluateJavascript(js, null);
     }
 
     @Override
@@ -219,24 +250,27 @@ public class MainActivity extends Activity {
         pipJustClosed = false;
         webView.onResume();
         webView.resumeTimers();
-        webView.evaluateJavascript("window.__aftBg && window.__aftBg(false)", null);
+        evalAll("window.__aftBg && window.__aftBg(false)");
     }
 
     @Override
     protected void onUserLeaveHint() {
         super.onUserLeaveHint();
         // 재생 중에 홈으로 나가면 PIP 진입
-        if (BuildConfig.PIP && playing && !isInPictureInPictureMode()) {
-            fullW = webView.getWidth();
-            fullH = webView.getHeight();
-            try {
-                enterPictureInPictureMode(buildPipParams());
-            } catch (Exception ignored) {
+        if (!BuildConfig.PIP || isInPictureInPictureMode()) return;
+        try {
+            if (miniBox != null && miniPlaying) {
+                enterPictureInPictureMode(buildPipParams(mvx, mvy, mvw, mvh, null));
+            } else if (playing) {
+                fullW = webView.getWidth();
+                fullH = webView.getHeight();
+                enterPictureInPictureMode(buildPipParams(vx, vy, vw, vh, webView));
             }
+        } catch (Exception ignored) {
         }
     }
 
-    private PictureInPictureParams buildPipParams() {
+    private PictureInPictureParams buildPipParams(float vx, float vy, float vw, float vh, View src) {
         int w = 16, h = 9;
         if (vw > 0 && vh > 0) {
             w = Math.round(vw);
@@ -248,9 +282,9 @@ public class MainActivity extends Activity {
         }
         PictureInPictureParams.Builder b = new PictureInPictureParams.Builder()
                 .setAspectRatio(new Rational(w, h));
-        if (vw > 0 && vh > 0) {
+        if (src != null && vw > 0 && vh > 0) {
             int[] loc = new int[2];
-            webView.getLocationInWindow(loc);
+            src.getLocationInWindow(loc);
             b.setSourceRectHint(new android.graphics.Rect(
                     loc[0] + Math.round(vx), loc[1] + Math.round(vy),
                     loc[0] + Math.round(vx + vw), loc[1] + Math.round(vy + vh)));
@@ -299,7 +333,9 @@ public class MainActivity extends Activity {
     @Override
     public void onPictureInPictureModeChanged(boolean isInPip, Configuration newConfig) {
         super.onPictureInPictureModeChanged(isInPip, newConfig);
-        if (isInPip) {
+        if (miniBox != null) {
+            setMiniFullscreen(isInPip);
+        } else if (isInPip) {
             zoomToVideo();
         } else if (pipZoomed) {
             unzoom();
@@ -311,6 +347,147 @@ public class MainActivity extends Activity {
             pipJustClosed = !isInPip;
         }
         webView.evaluateJavascript("window.__aftPip && window.__aftPip(" + isInPip + ")", null);
+    }
+
+    // ================= 앱 안 미니 플레이어 =================
+    // 영상 보다가 다른 화면으로 가면, 작은 WebView에 같은 영상을 같은 시간부터 띄움.
+    // 작은 WebView는 화면 크기 그대로 페이지를 그리고 영상 부분만 확대해서 보여줌.
+
+    private int dp(float v) {
+        return Math.round(TypedValue.applyDimension(
+                TypedValue.COMPLEX_UNIT_DIP, v, getResources().getDisplayMetrics()));
+    }
+
+    private static String withTime(String url, int t) {
+        String u = url.replaceAll("([?&])t=[^&]*&?", "$1");
+        if (u.endsWith("&") || u.endsWith("?")) u = u.substring(0, u.length() - 1);
+        if (t <= 0) return u;
+        return u + (u.contains("?") ? "&" : "?") + "t=" + t + "s";
+    }
+
+    private void openMini(String watchUrl, int t) {
+        if (miniBox == null) createMini();
+        miniUrl = watchUrl;
+        mvx = mvy = mvw = mvh = 0;
+        applyMiniZoom();
+        miniWeb.loadUrl(withTime(watchUrl, t));
+    }
+
+    private void createMini() {
+        miniFullW = root.getWidth();
+        miniFullH = root.getHeight();
+        int boxW = Math.round(miniFullW * 0.55f);
+        int boxH = Math.round(boxW * 9f / 16f);
+
+        miniBox = new FrameLayout(this);
+        miniBox.setBackgroundColor(0xFF000000);
+        miniBox.setElevation(dp(8));
+        final float radius = dp(12);
+        miniBox.setOutlineProvider(new ViewOutlineProvider() {
+            @Override
+            public void getOutline(View v, Outline o) {
+                o.setRoundRect(0, 0, v.getWidth(), v.getHeight(), radius);
+            }
+        });
+        miniBox.setClipToOutline(true);
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
+                boxW, boxH, Gravity.BOTTOM | Gravity.END);
+        lp.setMargins(0, 0, dp(12), dp(72));
+        root.addView(miniBox, lp);
+
+        miniWeb = new BgWebView(this);
+        setupWebView(miniWeb, new MiniBridge(), "window.__aftMini=true;" + injectJs);
+        miniWeb.setPivotX(0);
+        miniWeb.setPivotY(0);
+        miniBox.addView(miniWeb, new FrameLayout.LayoutParams(miniFullW, miniFullH));
+
+        // 미니 화면을 누르면 크게 보기 (페이지 자체는 못 만지게 덮개를 씌움)
+        miniOverlay = new View(this);
+        miniOverlay.setOnClickListener(v -> expandMini());
+        miniBox.addView(miniOverlay, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        miniClose = new TextView(this);
+        miniClose.setText("✕");
+        miniClose.setTextColor(0xFFFFFFFF);
+        miniClose.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+        miniClose.setGravity(Gravity.CENTER);
+        miniClose.setBackgroundColor(0x88000000);
+        miniClose.setOnClickListener(v -> closeMini());
+        FrameLayout.LayoutParams clp = new FrameLayout.LayoutParams(
+                dp(32), dp(32), Gravity.TOP | Gravity.END);
+        miniBox.addView(miniClose, clp);
+
+        miniBox.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> applyMiniZoom());
+    }
+
+    private void applyMiniZoom() {
+        if (miniBox == null || miniWeb == null) return;
+        int bw = miniBox.getWidth();
+        int bh = miniBox.getHeight();
+        if (bw <= 0 || bh <= 0 || miniFullW <= 0) return;
+        float scale, tx, ty;
+        if (mvw > 0 && mvh > 0) {
+            scale = Math.min(bw / mvw, bh / mvh);
+            tx = -mvx * scale + (bw - mvw * scale) / 2f;
+            ty = -mvy * scale + (bh - mvh * scale) / 2f;
+        } else {
+            scale = (float) bw / miniFullW;
+            tx = 0;
+            ty = 0;
+        }
+        miniWeb.setScaleX(scale);
+        miniWeb.setScaleY(scale);
+        miniWeb.setTranslationX(tx);
+        miniWeb.setTranslationY(ty);
+    }
+
+    // PIP일 때는 미니 플레이어가 창 전체를 채움
+    private void setMiniFullscreen(boolean full) {
+        if (miniBox == null) return;
+        FrameLayout.LayoutParams lp;
+        if (full) {
+            lp = new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
+        } else {
+            int boxW = Math.round(miniFullW * 0.55f);
+            lp = new FrameLayout.LayoutParams(
+                    boxW, Math.round(boxW * 9f / 16f), Gravity.BOTTOM | Gravity.END);
+            lp.setMargins(0, 0, dp(12), dp(72));
+        }
+        miniBox.setLayoutParams(lp);
+        miniClose.setVisibility(full ? View.GONE : View.VISIBLE);
+        webView.setVisibility(full ? View.INVISIBLE : View.VISIBLE);
+    }
+
+    private void expandMini() {
+        if (miniWeb == null) return;
+        final String base = miniUrl;
+        miniWeb.evaluateJavascript(
+                "(function(){var v=document.querySelector('.html5-main-video')||document.querySelector('video');"
+                        + "return v?Math.floor(v.currentTime):0;})()",
+                value -> {
+                    int t = 0;
+                    try {
+                        t = (int) Float.parseFloat(value);
+                    } catch (Exception ignored) {
+                    }
+                    closeMini();
+                    if (base != null) webView.loadUrl(withTime(base, t));
+                });
+    }
+
+    private void closeMini() {
+        if (miniBox == null) return;
+        root.removeView(miniBox);
+        if (miniWeb != null) miniWeb.destroy();
+        miniBox = null;
+        miniWeb = null;
+        miniOverlay = null;
+        miniClose = null;
+        miniPlaying = false;
+        webView.setVisibility(View.VISIBLE);
+        PlaybackService.setPlaying(playing);
     }
 
     @Override
@@ -334,6 +511,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onDestroy() {
         stopService(new Intent(this, PlaybackService.class));
+        closeMini();
         if (webView != null) {
             webView.destroy();
         }
@@ -376,7 +554,18 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public void setPlaying(boolean p) {
             playing = p;
-            PlaybackService.setPlaying(p);
+            PlaybackService.setPlaying(playing || miniPlaying);
+        }
+
+        @JavascriptInterface
+        public void openMini(String url, int t) {
+            if (!BuildConfig.PIP) return;
+            runOnUiThread(() -> MainActivity.this.openMini(url, t));
+        }
+
+        @JavascriptInterface
+        public void closeMini() {
+            runOnUiThread(MainActivity.this::closeMini);
         }
 
         @JavascriptInterface
@@ -385,6 +574,23 @@ public class MainActivity extends Activity {
             vy = y;
             vw = w;
             vh = h;
+        }
+    }
+
+    private class MiniBridge {
+        @JavascriptInterface
+        public void setPlaying(boolean p) {
+            miniPlaying = p;
+            PlaybackService.setPlaying(playing || miniPlaying);
+        }
+
+        @JavascriptInterface
+        public void setVideoRect(float x, float y, float w, float h) {
+            mvx = x;
+            mvy = y;
+            mvw = w;
+            mvh = h;
+            runOnUiThread(MainActivity.this::applyMiniZoom);
         }
     }
 }

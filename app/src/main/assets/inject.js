@@ -179,6 +179,64 @@
   }
 
 
+  // ---------- 4. 앱 안 미니 플레이어: 영상 보다가 다른 화면으로 가면 앱에 알려줌 ----------
+  function isWatchUrl(u) {
+    try { return new URL(u).pathname === '/watch'; } catch (e) { return false; }
+  }
+  var lastHref = location.href;
+  var lastWatchUrl = '';
+  var lastWatchTime = 0;
+  var lastWatchPlaying = false;
+
+  function pauseAllHere() {
+    var vids = document.querySelectorAll('video');
+    for (var i = 0; i < vids.length; i++) {
+      if (!vids[i].paused) { try { origPause.call(vids[i]); } catch (e) {} }
+    }
+  }
+
+  function trackWatch() {
+    if (window.__aftMini || !isWatchUrl(location.href)) return;
+    if (document.querySelector('.ad-showing, .ad-interrupting')) return;
+    var v = mainVideo();
+    if (!v) return;
+    lastWatchUrl = location.href;
+    lastWatchTime = v.currentTime || 0;
+    lastWatchPlaying = !v.paused;
+  }
+
+  function checkNav() {
+    if (window.__aftMini || !window.AFT || !window.AFT.openMini) return;
+    var h = location.href;
+    if (h === lastHref) return;
+    var wasWatch = isWatchUrl(lastHref);
+    lastHref = h;
+    if (isWatchUrl(h)) {
+      // 새 영상을 크게 보면 미니 플레이어는 닫음
+      window.AFT.closeMini();
+      return;
+    }
+    if (wasWatch && lastWatchPlaying && lastWatchUrl) {
+      window.AFT.openMini(lastWatchUrl, Math.floor(lastWatchTime));
+      lastWatchPlaying = false;
+      setTimeout(pauseAllHere, 100);
+      setTimeout(pauseAllHere, 800);
+    }
+  }
+
+  if (!window.__aftMini) {
+    ['pushState', 'replaceState'].forEach(function (fn) {
+      var orig = history[fn];
+      history[fn] = function () {
+        trackWatch();
+        var r = orig.apply(this, arguments);
+        setTimeout(checkNav, 0);
+        return r;
+      };
+    });
+    window.addEventListener('popstate', function () { setTimeout(checkNav, 0); });
+  }
+
   var lastRect = '';
   function reportRect() {
     var v = mainVideo();
@@ -195,6 +253,8 @@
   function tick() {
     ensureStyle();
     if (!bg) reportRect();
+    checkNav();
+    trackWatch();
 
     var videos = document.querySelectorAll('video');
     for (var i = 0; i < videos.length; i++) hookVideo(videos[i]);
