@@ -8,6 +8,9 @@ import android.content.pm.PackageManager;
 import android.content.res.Configuration;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.SystemClock;
+import android.view.InputDevice;
+import android.view.MotionEvent;
 import android.util.Rational;
 import android.view.View;
 import android.view.ViewGroup;
@@ -23,6 +26,8 @@ import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
 
+import androidx.webkit.UserAgentMetadata;
+import androidx.webkit.WebSettingsCompat;
 import androidx.webkit.WebViewCompat;
 import androidx.webkit.WebViewFeature;
 
@@ -41,6 +46,7 @@ public class MainActivity extends Activity {
     private WebChromeClient.CustomViewCallback customViewCallback;
     private String injectJs = "";
     private volatile boolean playing = false;
+    private boolean fsForPip = false;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -72,6 +78,24 @@ public class MainActivity extends Activity {
             String chrome = m.find() ? m.group() : "Chrome/131.0.0.0";
             s.setUserAgentString("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
                     + "(KHTML, like Gecko) " + chrome + " Safari/537.36");
+            // 브라우저가 따로 보내는 "안드로이드 폰" 정보(Client Hints)도 PC로 바꿈
+            if (WebViewFeature.isFeatureSupported(WebViewFeature.USER_AGENT_METADATA)) {
+                try {
+                    UserAgentMetadata old = WebSettingsCompat.getUserAgentMetadata(s);
+                    UserAgentMetadata md = new UserAgentMetadata.Builder()
+                            .setBrandVersionList(old.getBrandVersionList())
+                            .setFullVersion(old.getFullVersion())
+                            .setPlatform("Linux")
+                            .setPlatformVersion("6.1.0")
+                            .setArchitecture("x86")
+                            .setModel("")
+                            .setMobile(false)
+                            .build();
+                    WebSettingsCompat.setUserAgentMetadata(s, md);
+                } catch (Exception ignored) {
+                }
+            }
+            injectJs = "window.__aftDesktop=true;" + injectJs;
         }
 
         CookieManager.getInstance().setAcceptCookie(true);
@@ -174,12 +198,14 @@ public class MainActivity extends Activity {
     @Override
     protected void onUserLeaveHint() {
         super.onUserLeaveHint();
-        // 안드로이드 12 미만: 홈 버튼 누를 때 직접 PIP 진입
-        if (BuildConfig.PIP && playing && Build.VERSION.SDK_INT < 31) {
+        // 재생 중에 홈으로 나가면 PIP 진입 + 영상만 전체화면으로 바꿔서 PIP에 영상만 보이게 함
+        if (BuildConfig.PIP && playing && !isInPictureInPictureMode()) {
             try {
                 enterPictureInPictureMode(buildPipParams());
-            } catch (Exception ignored) {
+            } catch (Exception e) {
+                return;
             }
+            if (customView == null) requestVideoFullscreen();
         }
     }
 
@@ -187,15 +213,39 @@ public class MainActivity extends Activity {
         PictureInPictureParams.Builder b = new PictureInPictureParams.Builder()
                 .setAspectRatio(new Rational(16, 9));
         if (Build.VERSION.SDK_INT >= 31) {
-            // 안드로이드 12 이상: 재생 중일 때 홈으로 나가면 자동 PIP
-            b.setAutoEnterEnabled(playing);
+            b.setAutoEnterEnabled(false);
         }
         return b.build();
+    }
+
+    // 전체화면은 "사용자 터치"가 있어야 허용돼서, 페이지가 터치를 가로채게 준비시킨 뒤 터치 한 번을 보냄
+    private void requestVideoFullscreen() {
+        webView.evaluateJavascript("window.__aftArmFs ? window.__aftArmFs() : false", value -> {
+            if (!"true".equals(value)) return;
+            fsForPip = true;
+            long t = SystemClock.uptimeMillis();
+            float x = webView.getWidth() / 2f;
+            float y = webView.getHeight() / 2f;
+            MotionEvent down = MotionEvent.obtain(t, t, MotionEvent.ACTION_DOWN, x, y, 0);
+            MotionEvent up = MotionEvent.obtain(t, t + 40, MotionEvent.ACTION_UP, x, y, 0);
+            down.setSource(InputDevice.SOURCE_TOUCHSCREEN);
+            up.setSource(InputDevice.SOURCE_TOUCHSCREEN);
+            webView.dispatchTouchEvent(down);
+            webView.dispatchTouchEvent(up);
+            down.recycle();
+            up.recycle();
+        });
     }
 
     @Override
     public void onPictureInPictureModeChanged(boolean isInPip, Configuration newConfig) {
         super.onPictureInPictureModeChanged(isInPip, newConfig);
+        if (!isInPip && fsForPip) {
+            // PIP에서 앱으로 돌아오면 PIP용 전체화면 해제
+            fsForPip = false;
+            webView.evaluateJavascript(
+                    "document.fullscreenElement && document.exitFullscreen()", null);
+        }
         webView.evaluateJavascript("window.__aftPip && window.__aftPip(" + isInPip + ")", null);
     }
 
@@ -263,14 +313,6 @@ public class MainActivity extends Activity {
         public void setPlaying(boolean p) {
             playing = p;
             PlaybackService.setPlaying(p);
-            if (BuildConfig.PIP && Build.VERSION.SDK_INT >= 31) {
-                runOnUiThread(() -> {
-                    try {
-                        setPictureInPictureParams(buildPipParams());
-                    } catch (Exception ignored) {
-                    }
-                });
-            }
         }
     }
 }

@@ -2,6 +2,30 @@
   if (window.__aftLoaded) return;
   window.__aftLoaded = true;
 
+  // ---------- 0. (뮤직 앱) 자바스크립트에서도 PC로 보이게 ----------
+  if (window.__aftDesktop) {
+    try {
+      Object.defineProperty(Navigator.prototype, 'platform', { get: function () { return 'Linux x86_64'; }, configurable: true });
+      var orig = navigator.userAgentData;
+      if (orig) {
+        var fake = {
+          brands: orig.brands,
+          mobile: false,
+          platform: 'Linux',
+          toJSON: function () { return { brands: orig.brands, mobile: false, platform: 'Linux' }; },
+          getHighEntropyValues: function (hints) {
+            return orig.getHighEntropyValues(hints).then(function (v) {
+              v.mobile = false; v.platform = 'Linux'; v.platformVersion = '6.1.0';
+              v.model = ''; v.architecture = 'x86';
+              return v;
+            });
+          }
+        };
+        Object.defineProperty(Navigator.prototype, 'userAgentData', { get: function () { return fake; }, configurable: true });
+      }
+    } catch (e) {}
+  }
+
   // ---------- 1. 화면 꺼져도 재생: 페이지가 항상 "보이는 중"이라고 믿게 함 ----------
   try {
     Object.defineProperty(Document.prototype, 'hidden', { get: function () { return false; }, configurable: true });
@@ -82,6 +106,35 @@
   function isMain(v) {
     return !!v && v === mainVideo();
   }
+
+  // PIP 진입 시 앱이 보내는 터치 한 번을 가로채서 영상 전체화면 요청에 씀
+  window.__aftArmFs = function () {
+    var v = mainVideo();
+    if (!v || document.fullscreenElement) return false;
+    var opts = { capture: true, passive: false };
+    var done = false;
+    function swallow(e) { e.preventDefault(); e.stopImmediatePropagation(); }
+    function onEnd(e) {
+      swallow(e);
+      if (done) return;
+      done = true;
+      try {
+        var req = v.requestFullscreen || v.webkitRequestFullscreen;
+        var p = req && req.call(v);
+        if (p && p.catch) p.catch(function () {});
+      } catch (err) {}
+      setTimeout(disarm, 500);
+    }
+    var swallowNames = ['touchstart', 'touchmove', 'pointerdown', 'pointerup', 'mousedown', 'mouseup', 'click'];
+    function disarm() {
+      swallowNames.forEach(function (n) { window.removeEventListener(n, swallow, opts); });
+      window.removeEventListener('touchend', onEnd, opts);
+    }
+    swallowNames.forEach(function (n) { window.addEventListener(n, swallow, opts); });
+    window.addEventListener('touchend', onEnd, opts);
+    setTimeout(disarm, 2000);
+    return true;
+  };
 
   window.__aftPip = function (on) {
     document.documentElement.classList.toggle('aft-pip', !!on);
