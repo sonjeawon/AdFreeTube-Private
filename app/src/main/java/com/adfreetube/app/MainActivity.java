@@ -98,6 +98,14 @@ public class MainActivity extends Activity {
             injectJs = "window.__aftDesktop=true;" + injectJs;
         }
 
+        // 요청마다 붙는 "앱 안의 브라우저" 표시(X-Requested-With 헤더)를 안 보냄
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.REQUESTED_WITH_HEADER_ALLOW_LIST)) {
+            try {
+                WebSettingsCompat.setRequestedWithHeaderOriginAllowList(s, Collections.emptySet());
+            } catch (Exception ignored) {
+            }
+        }
+
         CookieManager.getInstance().setAcceptCookie(true);
         CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true);
 
