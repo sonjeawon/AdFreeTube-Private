@@ -65,13 +65,7 @@
     '.ytp-ad-image-overlay',
     '.ytp-ad-text-overlay',
     '.ytp-ad-player-overlay-layout'
-  ].join(',') + '{display:none !important;}' +
-    'html.aft-pip, html.aft-pip body{background:#000 !important;overflow:hidden !important;}' +
-    'html.aft-pip body *{visibility:hidden !important;}' +
-    'html.aft-pip video{visibility:visible !important;position:fixed !important;top:0 !important;left:0 !important;' +
-    'width:100vw !important;height:100vh !important;z-index:2147483647 !important;background:#000 !important;object-fit:contain !important;transform:none !important;margin:0 !important;}' +
-    '.aft-pip-anc{transform:none !important;will-change:auto !important;contain:none !important;filter:none !important;' +
-    'perspective:none !important;backdrop-filter:none !important;content-visibility:visible !important;}';
+  ].join(',') + '{display:none !important;}';
 
   function ensureStyle() {
     if (document.getElementById('__aft_style')) return;
@@ -81,19 +75,6 @@
     st.id = '__aft_style';
     st.textContent = CSS;
     parent.appendChild(st);
-  }
-
-  // PIP 때 영상 위쪽 요소들이 영상 위치를 붙잡지 않게 풀어줌
-  function markAncestors(on) {
-    var old = document.querySelectorAll('.aft-pip-anc');
-    for (var i = 0; i < old.length; i++) old[i].classList.remove('aft-pip-anc');
-    if (!on) return;
-    var v = mainVideo();
-    var el = v ? v.parentElement : null;
-    while (el && el !== document.documentElement) {
-      el.classList.add('aft-pip-anc');
-      el = el.parentElement;
-    }
   }
 
   // 본 영상 플레이어의 video만 찾음 (피드 미리보기 영상은 제외)
@@ -107,45 +88,13 @@
     return !!v && v === mainVideo();
   }
 
-  // PIP 진입 시 앱이 보내는 터치 한 번을 가로채서 영상 전체화면 요청에 씀
-  window.__aftArmFs = function () {
-    var v = mainVideo();
-    if (!v || document.fullscreenElement) return false;
-    var opts = { capture: true, passive: false };
-    var done = false;
-    function swallow(e) { e.preventDefault(); e.stopImmediatePropagation(); }
-    function onEnd(e) {
-      swallow(e);
-      if (done) return;
-      done = true;
-      try {
-        var req = v.requestFullscreen || v.webkitRequestFullscreen;
-        var p = req && req.call(v);
-        if (p && p.catch) p.catch(function () {});
-      } catch (err) {}
-      setTimeout(disarm, 500);
-    }
-    var swallowNames = ['touchstart', 'touchmove', 'pointerdown', 'pointerup', 'mousedown', 'mouseup', 'click'];
-    function disarm() {
-      swallowNames.forEach(function (n) { window.removeEventListener(n, swallow, opts); });
-      window.removeEventListener('touchend', onEnd, opts);
-    }
-    swallowNames.forEach(function (n) { window.addEventListener(n, swallow, opts); });
-    window.addEventListener('touchend', onEnd, opts);
-    setTimeout(disarm, 2000);
-    return true;
-  };
-
+  // PIP 들어갈 때 피드 미리보기 영상은 멈춤 (본 영상만 재생)
   window.__aftPip = function (on) {
-    document.documentElement.classList.toggle('aft-pip', !!on);
-    markAncestors(!!on);
-    if (on) {
-      window.scrollTo(0, 0);
-      var main = mainVideo();
-      var vids = document.querySelectorAll('video');
-      for (var i = 0; i < vids.length; i++) {
-        if (vids[i] !== main && !vids[i].paused) { try { vids[i].pause(); } catch (e) {} }
-      }
+    if (!on) return;
+    var main = mainVideo();
+    var vids = document.querySelectorAll('video');
+    for (var i = 0; i < vids.length; i++) {
+      if (vids[i] !== main && !vids[i].paused) { try { origPause.call(vids[i]); } catch (e) {} }
     }
   };
 
@@ -230,8 +179,22 @@
   }
 
 
+  var lastRect = '';
+  function reportRect() {
+    var v = mainVideo();
+    if (!v || !window.AFT || !window.AFT.setVideoRect) return;
+    var r = v.getBoundingClientRect();
+    if (r.width < 10 || r.height < 10) return;
+    var d = window.devicePixelRatio || 1;
+    var key = [r.left, r.top, r.width, r.height].map(Math.round).join(',');
+    if (key === lastRect) return;
+    lastRect = key;
+    try { window.AFT.setVideoRect(r.left * d, r.top * d, r.width * d, r.height * d); } catch (e) {}
+  }
+
   function tick() {
     ensureStyle();
+    if (!bg) reportRect();
 
     var videos = document.querySelectorAll('video');
     for (var i = 0; i < videos.length; i++) hookVideo(videos[i]);

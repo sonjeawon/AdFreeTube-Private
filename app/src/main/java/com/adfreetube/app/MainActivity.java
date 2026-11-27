@@ -8,9 +8,6 @@ import android.content.pm.PackageManager;
 import android.content.res.Configuration;
 import android.os.Build;
 import android.os.Bundle;
-import android.os.SystemClock;
-import android.view.InputDevice;
-import android.view.MotionEvent;
 import android.util.Rational;
 import android.view.View;
 import android.view.ViewGroup;
@@ -46,7 +43,10 @@ public class MainActivity extends Activity {
     private WebChromeClient.CustomViewCallback customViewCallback;
     private String injectJs = "";
     private volatile boolean playing = false;
-    private boolean fsForPip = false;
+    // 영상 위치 (WebView 안 픽셀 좌표) - JS가 계속 알려줌
+    private volatile float vx, vy, vw, vh;
+    private int fullW, fullH;
+    private boolean pipZoomed = false;
     private boolean pipJustClosed = false;
     private boolean stopped = false;
 
@@ -225,59 +225,90 @@ public class MainActivity extends Activity {
     @Override
     protected void onUserLeaveHint() {
         super.onUserLeaveHint();
-        // 재생 중에 홈으로 나가면 PIP 진입 + 영상만 전체화면으로 바꿔서 PIP에 영상만 보이게 함
+        // 재생 중에 홈으로 나가면 PIP 진입
         if (BuildConfig.PIP && playing && !isInPictureInPictureMode()) {
+            fullW = webView.getWidth();
+            fullH = webView.getHeight();
             try {
                 enterPictureInPictureMode(buildPipParams());
-            } catch (Exception e) {
-                return;
+            } catch (Exception ignored) {
             }
-            if (customView == null) requestVideoFullscreen();
         }
     }
 
     private PictureInPictureParams buildPipParams() {
+        int w = 16, h = 9;
+        if (vw > 0 && vh > 0) {
+            w = Math.round(vw);
+            h = Math.round(vh);
+            // 안드로이드가 허용하는 비율 범위(약 1:2.39 ~ 2.39:1)로 맞춤
+            float r = (float) w / h;
+            if (r > 2.38f) h = Math.round(w / 2.38f);
+            if (r < 1 / 2.38f) w = Math.round(h / 2.38f);
+        }
         PictureInPictureParams.Builder b = new PictureInPictureParams.Builder()
-                .setAspectRatio(new Rational(16, 9));
+                .setAspectRatio(new Rational(w, h));
+        if (vw > 0 && vh > 0) {
+            int[] loc = new int[2];
+            webView.getLocationInWindow(loc);
+            b.setSourceRectHint(new android.graphics.Rect(
+                    loc[0] + Math.round(vx), loc[1] + Math.round(vy),
+                    loc[0] + Math.round(vx + vw), loc[1] + Math.round(vy + vh)));
+        }
         if (Build.VERSION.SDK_INT >= 31) {
             b.setAutoEnterEnabled(false);
         }
         return b.build();
     }
 
-    // 전체화면은 "사용자 터치"가 있어야 허용돼서, 페이지가 터치를 가로채게 준비시킨 뒤 터치 한 번을 보냄
-    private void requestVideoFullscreen() {
-        webView.evaluateJavascript("window.__aftArmFs ? window.__aftArmFs() : false", value -> {
-            if (!"true".equals(value)) return;
-            fsForPip = true;
-            long t = SystemClock.uptimeMillis();
-            float x = webView.getWidth() / 2f;
-            float y = webView.getHeight() / 2f;
-            MotionEvent down = MotionEvent.obtain(t, t, MotionEvent.ACTION_DOWN, x, y, 0);
-            MotionEvent up = MotionEvent.obtain(t, t + 40, MotionEvent.ACTION_UP, x, y, 0);
-            down.setSource(InputDevice.SOURCE_TOUCHSCREEN);
-            up.setSource(InputDevice.SOURCE_TOUCHSCREEN);
-            webView.dispatchTouchEvent(down);
-            webView.dispatchTouchEvent(up);
-            down.recycle();
-            up.recycle();
-        });
+    // PIP 동안 페이지는 원래 크기 그대로 두고, 영상 부분만 확대해서 작은 창에 꽉 차게 보여줌
+    private void zoomToVideo() {
+        if (customView != null || vw <= 0 || vh <= 0 || fullW <= 0 || fullH <= 0) return;
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(fullW, fullH);
+        webView.setLayoutParams(lp);
+        // PIP 창 크기가 확정된 뒤에 맞추도록 두 번 적용
+        root.post(this::applyZoom);
+        root.postDelayed(this::applyZoom, 300);
+    }
+
+    private void applyZoom() {
+        if (!isInPictureInPictureMode()) return;
+        int pw = root.getWidth();
+        int ph = root.getHeight();
+        if (pw <= 0 || ph <= 0) return;
+        float scale = Math.min(pw / vw, ph / vh);
+        webView.setPivotX(0);
+        webView.setPivotY(0);
+        webView.setScaleX(scale);
+        webView.setScaleY(scale);
+        webView.setTranslationX(-vx * scale + (pw - vw * scale) / 2f);
+        webView.setTranslationY(-vy * scale + (ph - vh * scale) / 2f);
+        pipZoomed = true;
+    }
+
+    private void unzoom() {
+        webView.setScaleX(1);
+        webView.setScaleY(1);
+        webView.setTranslationX(0);
+        webView.setTranslationY(0);
+        webView.setLayoutParams(new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        pipZoomed = false;
     }
 
     @Override
     public void onPictureInPictureModeChanged(boolean isInPip, Configuration newConfig) {
         super.onPictureInPictureModeChanged(isInPip, newConfig);
+        if (isInPip) {
+            zoomToVideo();
+        } else if (pipZoomed) {
+            unzoom();
+        }
         if (!isInPip && stopped) {
             // PIP 창을 X로 닫은 경우 (정지 → PIP 해제 순서) → 재생 멈춤
             stopPlayback();
         } else {
             pipJustClosed = !isInPip;
-        }
-        if (!isInPip && fsForPip) {
-            // PIP에서 앱으로 돌아오면 PIP용 전체화면 해제
-            fsForPip = false;
-            webView.evaluateJavascript(
-                    "document.fullscreenElement && document.exitFullscreen()", null);
         }
         webView.evaluateJavascript("window.__aftPip && window.__aftPip(" + isInPip + ")", null);
     }
@@ -346,6 +377,14 @@ public class MainActivity extends Activity {
         public void setPlaying(boolean p) {
             playing = p;
             PlaybackService.setPlaying(p);
+        }
+
+        @JavascriptInterface
+        public void setVideoRect(float x, float y, float w, float h) {
+            vx = x;
+            vy = y;
+            vw = w;
+            vh = h;
         }
     }
 }
