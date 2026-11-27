@@ -58,7 +58,7 @@ public class MainActivity extends Activity {
 
         injectJs = loadAsset("inject.js");
 
-        webView = new WebView(this);
+        webView = new BgWebView(this);
         root.addView(webView, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
