@@ -147,6 +147,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onPause() {
         super.onPause();
+        webView.evaluateJavascript("window.__aftBg && window.__aftBg(true)", null);
     }
 
     @Override
@@ -159,6 +160,7 @@ public class MainActivity extends Activity {
         super.onResume();
         webView.onResume();
         webView.resumeTimers();
+        webView.evaluateJavascript("window.__aftBg && window.__aftBg(false)", null);
     }
 
     @Override

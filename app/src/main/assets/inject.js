@@ -9,6 +9,7 @@
     Object.defineProperty(Document.prototype, 'visibilityState', { get: function () { return 'visible'; }, configurable: true });
     Object.defineProperty(Document.prototype, 'webkitVisibilityState', { get: function () { return 'visible'; }, configurable: true });
   } catch (e) {}
+  try { Document.prototype.hasFocus = function () { return true; }; } catch (e) {}
 
   function blockPageEvent(e) {
     if (e.target === window || e.target === document) {
@@ -93,6 +94,23 @@
     '.ytp-ad-skip-button-container button'
   ].join(',');
 
+  var bg = false;        // 앱이 백그라운드/PIP 상태인지
+  var wantPlay = false;  // 사용자가 재생을 원하는 상태인지
+  var lastTouch = 0;
+  ['touchstart', 'pointerdown', 'mousedown', 'keydown', 'click'].forEach(function (name) {
+    document.addEventListener(name, function () { lastTouch = Date.now(); }, true);
+  });
+
+  function resumeIfNeeded(v) {
+    if (!v || !bg || !wantPlay || !v.paused || v.ended) return;
+    try { var p = v.play(); if (p && p.catch) p.catch(function () {}); } catch (e) {}
+  }
+
+  window.__aftBg = function (on) {
+    bg = !!on;
+    if (bg) resumeIfNeeded(mainVideo());
+  };
+
   var mutedByUs = false;
   var rateByUs = false;
   var lastPlaying = null;
@@ -106,9 +124,17 @@
   function hookVideo(v) {
     if (v.__aftHooked) return;
     v.__aftHooked = true;
-    v.addEventListener('playing', function () { report(true); });
-    v.addEventListener('pause', function () { report(false); });
-    v.addEventListener('ended', function () { report(false); });
+    v.addEventListener('playing', function () { wantPlay = true; report(true); });
+    v.addEventListener('pause', function () {
+      if (bg && wantPlay && Date.now() - lastTouch > 1500) {
+        // 사용자가 누른 게 아닌데 멈춤 → 백그라운드라서 멈춘 것이므로 다시 재생
+        setTimeout(function () { resumeIfNeeded(v); }, 50);
+        return;
+      }
+      wantPlay = false;
+      report(false);
+    });
+    v.addEventListener('ended', function () { wantPlay = false; report(false); });
   }
 
 
@@ -130,6 +156,7 @@
         try { v.currentTime = v.duration; } catch (e) {}
       }
     } else if (v) {
+      resumeIfNeeded(v);
       if (mutedByUs) { v.muted = false; mutedByUs = false; }
       if (rateByUs) { v.playbackRate = 1; rateByUs = false; }
     }
