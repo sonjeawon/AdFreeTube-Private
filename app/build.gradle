@@ -1,0 +1,64 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'com.adfreetube.app'
+    compileSdk 34
+
+    defaultConfig {
+        minSdk 26
+        targetSdk 34
+        versionCode 1
+        versionName '1.0'
+    }
+
+    buildFeatures {
+        buildConfig true
+    }
+
+    flavorDimensions 'app'
+    productFlavors {
+        tube {
+            dimension 'app'
+            applicationId 'com.adfreetube.app'
+            resValue 'string', 'app_name', 'AdFreeTube'
+            buildConfigField 'String', 'START_URL', '"https://m.youtube.com/"'
+            buildConfigField 'boolean', 'PIP', 'true'
+            manifestPlaceholders = [pip: 'true']
+        }
+        music {
+            dimension 'app'
+            applicationId 'com.adfreetube.music'
+            resValue 'string', 'app_name', 'AdFreeMusic'
+            buildConfigField 'String', 'START_URL', '"https://music.youtube.com/"'
+            buildConfigField 'boolean', 'PIP', 'false'
+            manifestPlaceholders = [pip: 'false']
+        }
+    }
+
+    signingConfigs {
+        debug {
+            // 고정 키: 새로 빌드한 APK를 기존 앱 위에 덮어서 업데이트할 수 있게 함
+            storeFile file('debug.keystore')
+            storePassword 'android'
+            keyAlias 'androiddebugkey'
+            keyPassword 'android'
+        }
+    }
+
+    buildTypes {
+        debug {
+            signingConfig signingConfigs.debug
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+    implementation 'androidx.webkit:webkit:1.11.0'
+}

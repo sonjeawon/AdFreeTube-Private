@@ -1,0 +1,114 @@
+(function () {
+  if (window.__aftLoaded) return;
+  window.__aftLoaded = true;
+
+  // ---------- 1. 화면 꺼져도 재생: 페이지가 항상 "보이는 중"이라고 믿게 함 ----------
+  try {
+    Object.defineProperty(Document.prototype, 'hidden', { get: function () { return false; }, configurable: true });
+    Object.defineProperty(Document.prototype, 'webkitHidden', { get: function () { return false; }, configurable: true });
+    Object.defineProperty(Document.prototype, 'visibilityState', { get: function () { return 'visible'; }, configurable: true });
+    Object.defineProperty(Document.prototype, 'webkitVisibilityState', { get: function () { return 'visible'; }, configurable: true });
+  } catch (e) {}
+
+  function blockPageEvent(e) {
+    if (e.target === window || e.target === document) {
+      e.stopImmediatePropagation();
+    }
+  }
+  ['visibilitychange', 'webkitvisibilitychange', 'blur', 'pagehide', 'freeze'].forEach(function (name) {
+    window.addEventListener(name, blockPageEvent, true);
+    document.addEventListener(name, blockPageEvent, true);
+  });
+
+  // ---------- 2. 광고 영역 숨기기 + PIP 화면 ----------
+  var CSS = [
+    'ytm-promoted-sparkles-web-renderer',
+    'ytm-promoted-sparkles-text-search-renderer',
+    'ytm-promoted-video-renderer',
+    'ytm-companion-ad-renderer',
+    'ytm-companion-slot',
+    'ad-slot-renderer',
+    'ytm-ad-slot-renderer',
+    'ytd-ad-slot-renderer',
+    'ytm-in-feed-ad-layout-renderer',
+    'ytm-display-ad-renderer',
+    'ytm-banner-promo-renderer',
+    'ytm-mealbar-promo-renderer',
+    'ytmusic-mealbar-promo-renderer',
+    '#player-ads',
+    '.ytp-ad-overlay-container',
+    '.ytp-ad-image-overlay',
+    '.ytp-ad-text-overlay',
+    '.ytp-ad-player-overlay-layout'
+  ].join(',') + '{display:none !important;}' +
+    'html.aft-pip, html.aft-pip body{background:#000 !important;overflow:hidden !important;}' +
+    'html.aft-pip body *{visibility:hidden !important;}' +
+    'html.aft-pip video{visibility:visible !important;position:fixed !important;top:0 !important;left:0 !important;' +
+    'width:100vw !important;height:100vh !important;z-index:2147483647 !important;background:#000 !important;object-fit:contain !important;transform:none !important;}';
+
+  function ensureStyle() {
+    if (document.getElementById('__aft_style')) return;
+    var parent = document.head || document.documentElement;
+    if (!parent) return;
+    var st = document.createElement('style');
+    st.id = '__aft_style';
+    st.textContent = CSS;
+    parent.appendChild(st);
+  }
+
+  window.__aftPip = function (on) {
+    document.documentElement.classList.toggle('aft-pip', !!on);
+  };
+
+  // ---------- 3. 영상 광고 건너뛰기 ----------
+  var SKIP_BUTTONS = [
+    '.ytp-ad-skip-button',
+    '.ytp-ad-skip-button-modern',
+    '.ytp-skip-ad-button',
+    '.ytp-ad-skip-button-container button'
+  ].join(',');
+
+  var mutedByUs = false;
+  var rateByUs = false;
+  var lastPlaying = null;
+
+  function report(p) {
+    if (p === lastPlaying) return;
+    lastPlaying = p;
+    try { if (window.AFT) window.AFT.setPlaying(p); } catch (e) {}
+  }
+
+  function hookVideo(v) {
+    if (v.__aftHooked) return;
+    v.__aftHooked = true;
+    v.addEventListener('playing', function () { report(true); });
+    v.addEventListener('pause', function () { report(false); });
+    v.addEventListener('ended', function () { report(false); });
+  }
+
+
+  function tick() {
+    ensureStyle();
+
+    var videos = document.querySelectorAll('video');
+    for (var i = 0; i < videos.length; i++) hookVideo(videos[i]);
+    var adPlayer = document.querySelector('.ad-showing, .ad-interrupting');
+    var v = (adPlayer && adPlayer.querySelector('video')) || videos[0];
+
+    var skip = document.querySelector(SKIP_BUTTONS);
+    if (skip) { try { skip.click(); } catch (e) {} }
+
+    if (v && adPlayer) {
+      if (!v.muted) { v.muted = true; mutedByUs = true; }
+      try { v.playbackRate = 16; rateByUs = true; } catch (e) {}
+      if (isFinite(v.duration) && v.duration > 0 && v.currentTime < v.duration - 0.2) {
+        try { v.currentTime = v.duration; } catch (e) {}
+      }
+    } else if (v) {
+      if (mutedByUs) { v.muted = false; mutedByUs = false; }
+      if (rateByUs) { v.playbackRate = 1; rateByUs = false; }
+    }
+  }
+
+  setInterval(tick, 250);
+})();
