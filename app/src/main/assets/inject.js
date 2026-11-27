@@ -44,7 +44,9 @@
     'html.aft-pip, html.aft-pip body{background:#000 !important;overflow:hidden !important;}' +
     'html.aft-pip body *{visibility:hidden !important;}' +
     'html.aft-pip video{visibility:visible !important;position:fixed !important;top:0 !important;left:0 !important;' +
-    'width:100vw !important;height:100vh !important;z-index:2147483647 !important;background:#000 !important;object-fit:contain !important;transform:none !important;}';
+    'width:100vw !important;height:100vh !important;z-index:2147483647 !important;background:#000 !important;object-fit:contain !important;transform:none !important;margin:0 !important;}' +
+    '.aft-pip-anc{transform:none !important;will-change:auto !important;contain:none !important;filter:none !important;' +
+    'perspective:none !important;backdrop-filter:none !important;content-visibility:visible !important;}';
 
   function ensureStyle() {
     if (document.getElementById('__aft_style')) return;
@@ -56,8 +58,31 @@
     parent.appendChild(st);
   }
 
+  // PIP 때 영상 위쪽 요소들이 영상 위치를 붙잡지 않게 풀어줌
+  function markAncestors(on) {
+    var old = document.querySelectorAll('.aft-pip-anc');
+    for (var i = 0; i < old.length; i++) old[i].classList.remove('aft-pip-anc');
+    if (!on) return;
+    var v = mainVideo();
+    var el = v ? v.parentElement : null;
+    while (el && el !== document.documentElement) {
+      el.classList.add('aft-pip-anc');
+      el = el.parentElement;
+    }
+  }
+
+  function mainVideo() {
+    var vids = document.querySelectorAll('video');
+    for (var i = 0; i < vids.length; i++) {
+      if (!vids[i].paused) return vids[i];
+    }
+    return document.querySelector('#movie_player video, .html5-video-player video') || vids[0] || null;
+  }
+
   window.__aftPip = function (on) {
     document.documentElement.classList.toggle('aft-pip', !!on);
+    markAncestors(!!on);
+    if (on) window.scrollTo(0, 0);
   };
 
   // ---------- 3. 영상 광고 건너뛰기 ----------
