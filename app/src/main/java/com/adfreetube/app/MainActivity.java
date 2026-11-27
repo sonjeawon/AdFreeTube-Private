@@ -48,6 +48,7 @@ public class MainActivity extends Activity {
     private volatile boolean playing = false;
     private boolean fsForPip = false;
     private boolean pipJustClosed = false;
+    private boolean stopped = false;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -192,13 +193,24 @@ public class MainActivity extends Activity {
     }
 
     @Override
+    protected void onStart() {
+        super.onStart();
+        stopped = false;
+    }
+
+    @Override
     protected void onStop() {
         super.onStop();
+        stopped = true;
         if (pipJustClosed) {
-            // PIP 창을 X로 닫은 경우 → 재생 멈춤
-            pipJustClosed = false;
-            webView.evaluateJavascript("window.__aftStop && window.__aftStop()", null);
+            // PIP 창을 X로 닫은 경우 (PIP 해제 → 정지 순서) → 재생 멈춤
+            stopPlayback();
         }
+    }
+
+    private void stopPlayback() {
+        pipJustClosed = false;
+        webView.evaluateJavascript("window.__aftStop && window.__aftStop()", null);
     }
 
     @Override
@@ -255,7 +267,12 @@ public class MainActivity extends Activity {
     @Override
     public void onPictureInPictureModeChanged(boolean isInPip, Configuration newConfig) {
         super.onPictureInPictureModeChanged(isInPip, newConfig);
-        pipJustClosed = !isInPip;
+        if (!isInPip && stopped) {
+            // PIP 창을 X로 닫은 경우 (정지 → PIP 해제 순서) → 재생 멈춤
+            stopPlayback();
+        } else {
+            pipJustClosed = !isInPip;
+        }
         if (!isInPip && fsForPip) {
             // PIP에서 앱으로 돌아오면 PIP용 전체화면 해제
             fsForPip = false;
