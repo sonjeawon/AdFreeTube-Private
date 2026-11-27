@@ -173,6 +173,24 @@
     try { var p = v.play(); if (p && p.catch) p.catch(function () {}); } catch (e) {}
   }
 
+  // 백그라운드/PIP에서 유튜브가 영상을 멈추라고 하면 무시 (사용자가 직접 누른 건 허용)
+  var origPause = HTMLMediaElement.prototype.pause;
+  HTMLMediaElement.prototype.pause = function () {
+    if (bg && wantPlay && isMain(this) && Date.now() - lastTouch > 1500 &&
+        !document.querySelector('.ad-showing, .ad-interrupting')) {
+      return;
+    }
+    return origPause.apply(this, arguments);
+  };
+
+  // PIP 창을 닫았을 때는 진짜로 멈춤
+  window.__aftStop = function () {
+    bg = false;
+    wantPlay = false;
+    var v = mainVideo();
+    if (v) { try { origPause.call(v); } catch (e) {} }
+  };
+
   window.__aftBg = function (on) {
     bg = !!on;
     if (bg) resumeIfNeeded(mainVideo());
