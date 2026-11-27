@@ -25,6 +25,7 @@ android {
             resValue 'string', 'app_name', 'AdFreeTube'
             buildConfigField 'String', 'START_URL', '"https://m.youtube.com/"'
             buildConfigField 'boolean', 'PIP', 'true'
+            buildConfigField 'boolean', 'DESKTOP', 'false'
             manifestPlaceholders = [pip: 'true']
         }
         music {
@@ -33,6 +34,7 @@ android {
             resValue 'string', 'app_name', 'AdFreeMusic'
             buildConfigField 'String', 'START_URL', '"https://music.youtube.com/"'
             buildConfigField 'boolean', 'PIP', 'false'
+            buildConfigField 'boolean', 'DESKTOP', 'true'
             manifestPlaceholders = [pip: 'false']
         }
     }

@@ -65,6 +65,14 @@ public class MainActivity extends Activity {
                 .replace("; wv", "")
                 .replaceAll("Version/\\d+\\.\\d+ ", "");
         s.setUserAgentString(ua);
+        if (BuildConfig.DESKTOP) {
+            // 유튜브 뮤직은 폰 브라우저로 접속하면 일반 유튜브로 보내버려서 PC 크롬처럼 접속
+            java.util.regex.Matcher m = java.util.regex.Pattern
+                    .compile("Chrome/[\\d.]+").matcher(ua);
+            String chrome = m.find() ? m.group() : "Chrome/131.0.0.0";
+            s.setUserAgentString("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
+                    + "(KHTML, like Gecko) " + chrome + " Safari/537.36");
+        }
 
         CookieManager.getInstance().setAcceptCookie(true);
         CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true);
