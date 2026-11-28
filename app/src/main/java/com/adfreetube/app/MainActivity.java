@@ -317,6 +317,7 @@ public class MainActivity extends Activity {
         webView.setScaleY(scale);
         webView.setTranslationX(-vx * scale + (pw - vw * scale) / 2f);
         webView.setTranslationY(-vy * scale + (ph - vh * scale) / 2f);
+        webView.setClipBounds(clipRect(vx, vy, vw, vh));
         pipZoomed = true;
     }
 
@@ -325,6 +326,7 @@ public class MainActivity extends Activity {
         webView.setScaleY(1);
         webView.setTranslationX(0);
         webView.setTranslationY(0);
+        webView.setClipBounds(null);
         webView.setLayoutParams(new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         pipZoomed = false;
@@ -440,6 +442,25 @@ public class MainActivity extends Activity {
         miniWeb.setScaleY(scale);
         miniWeb.setTranslationX(tx);
         miniWeb.setTranslationY(ty);
+        // 영상 칸 바깥(제목 등)은 아예 안 그림
+        miniWeb.setClipBounds(clipRect(mvx, mvy, mvw, mvh));
+
+        // 작은 창 비율을 실제 영상 비율에 맞춤 (PIP로 꽉 찬 상태일 때는 제외)
+        if (!isInPictureInPictureMode() && mvw > 0 && mvh > 0) {
+            ViewGroup.LayoutParams lp = miniBox.getLayoutParams();
+            int want = Math.round(bw * mvh / mvw);
+            want = Math.max(Math.round(bw * 0.4f), Math.min(want, Math.round(bw * 1.2f)));
+            if (lp.height > 0 && Math.abs(lp.height - want) > 2) {
+                lp.height = want;
+                miniBox.setLayoutParams(lp);
+            }
+        }
+    }
+
+    private static android.graphics.Rect clipRect(float x, float y, float w, float h) {
+        if (w <= 0 || h <= 0) return null;
+        return new android.graphics.Rect(Math.round(x), Math.round(y),
+                Math.round(x + w), Math.round(y + h));
     }
 
     // PIP일 때는 미니 플레이어가 창 전체를 채움
