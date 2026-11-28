@@ -237,11 +237,32 @@
     window.addEventListener('popstate', function () { setTimeout(checkNav, 0); });
   }
 
+  // ---------- 5. 새로 열린 영상이 유튜브 자동 음소거로 시작하면 처음 몇 초 안에 풀어줌 ----------
+  var watchStart = Date.now();
+  var lastWatchHref = '';
+  function autoUnmute() {
+    if (!isWatchUrl(location.href)) return;
+    if (location.href !== lastWatchHref) { lastWatchHref = location.href; watchStart = Date.now(); }
+    if (Date.now() - watchStart > 6000) return;
+    if (document.querySelector('.ad-showing, .ad-interrupting')) return;
+    var v = mainVideo();
+    if (!v || mutedByUs) return;
+    var mp = document.getElementById('movie_player');
+    try {
+      if (mp && mp.isMuted && mp.isMuted()) mp.unMute();
+    } catch (e) {}
+    if (v.muted) { try { v.muted = false; } catch (e) {} }
+    var btn = document.querySelector('.ytp-unmute');
+    if (btn && btn.offsetParent) { try { btn.click(); } catch (e) {} }
+  }
+
   var lastRect = '';
   function reportRect() {
     var v = mainVideo();
     if (!v || !window.AFT || !window.AFT.setVideoRect) return;
-    var r = v.getBoundingClientRect();
+    // 영상 요소보다 플레이어 칸이 실제로 보이는 영역이라 그걸 기준으로 함
+    var box = v.closest('.html5-video-player') || v.closest('#player-container-id') || v;
+    var r = box.getBoundingClientRect();
     if (r.width < 10 || r.height < 10) return;
     var d = window.devicePixelRatio || 1;
     var key = [r.left, r.top, r.width, r.height].map(Math.round).join(',');
@@ -255,6 +276,7 @@
     if (!bg) reportRect();
     checkNav();
     trackWatch();
+    autoUnmute();
 
     var videos = document.querySelectorAll('video');
     for (var i = 0; i < videos.length; i++) hookVideo(videos[i]);
