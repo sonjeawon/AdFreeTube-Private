@@ -354,8 +354,7 @@ public class MusicActivity extends Activity implements MusicService.Controls {
         if (list.isEmpty()) return;
         queue.clear();
         queue.addAll(list);
-        buildOrder(start);
-        pos = 0;
+        buildOrder(start); // 여기서 누른 곡 위치로 맞춰짐
         playCurrent();
     }
 
