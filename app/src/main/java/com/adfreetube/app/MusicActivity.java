@@ -21,6 +21,7 @@ import android.util.LruCache;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.KeyEvent;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.inputmethod.EditorInfo;
@@ -42,6 +43,9 @@ import android.widget.ScrollView;
 import android.widget.SeekBar;
 import android.widget.TextView;
 
+import androidx.recyclerview.widget.ItemTouchHelper;
+import androidx.recyclerview.widget.LinearLayoutManager;
+import androidx.recyclerview.widget.RecyclerView;
 import androidx.webkit.WebSettingsCompat;
 import androidx.webkit.WebViewCompat;
 import androidx.webkit.WebViewFeature;
@@ -639,6 +643,18 @@ public class MusicActivity extends Activity implements MusicService.Controls {
         toast("'" + name + "'에 담았어요");
     }
 
+    // 플레이리스트 곡 순서 저장
+    private void savePlaylistSongs(String name, List<Song> songs) {
+        JSONObject all = loadPlaylists();
+        JSONArray arr = new JSONArray();
+        for (Song x : songs) arr.put(x.toJson());
+        try {
+            all.put(name, arr);
+        } catch (Exception ignored) {
+        }
+        savePlaylists(all);
+    }
+
     private void removeFromPlaylist(String name, int index) {
         JSONObject all = loadPlaylists();
         JSONArray arr = all.optJSONArray(name);
@@ -1035,7 +1051,7 @@ public class MusicActivity extends Activity implements MusicService.Controls {
     }
 
     private View detailPage;
-    private SongAdapter detailAdapter;
+    private RecyclerView.Adapter<?> detailAdapter;
 
     private View buildPlaylistDetail(final String name) {
         LinearLayout p = new LinearLayout(this);
@@ -1090,26 +1106,60 @@ public class MusicActivity extends Activity implements MusicService.Controls {
         p.addView(actions);
 
         p.addView(text(songs.isEmpty() ? "아직 노래가 없어요. 검색에서 곡을 길게 눌러 담아보세요."
-                : "누르면 재생 · 길게 누르면 빼기", 12, SUB, false));
+                : "누르면 재생 · 길게 누르면 빼기 · ≡ 잡고 끌어서 순서 바꾸기", 12, SUB, false));
 
-        ListView lv = new ListView(this);
-        lv.setDivider(null);
-        lv.setSelector(android.R.color.transparent);
-        detailAdapter = new SongAdapter(songs);
-        lv.setAdapter(detailAdapter);
-        lv.setOnItemClickListener((parent, view, position, id) -> playList(songs, position));
-        lv.setOnItemLongClickListener((parent, view, position, id) -> {
-            dlg().setTitle("플레이리스트에서 뺄까요?")
-                    .setMessage(songs.get(position).title)
-                    .setPositiveButton("빼기", (d, w) -> {
-                        removeFromPlaylist(name, position);
-                        showPage(buildPlaylistDetail(name));
-                    })
-                    .setNegativeButton("취소", null)
-                    .show();
-            return true;
+        RecyclerView rv = new RecyclerView(this);
+        rv.setLayoutManager(new LinearLayoutManager(this));
+        final OrderAdapter oa = new OrderAdapter(name, songs);
+        detailAdapter = oa;
+        rv.setAdapter(oa);
+        ItemTouchHelper helper = new ItemTouchHelper(new ItemTouchHelper.SimpleCallback(
+                ItemTouchHelper.UP | ItemTouchHelper.DOWN, 0) {
+            private boolean moved = false;
+
+            @Override
+            public boolean onMove(RecyclerView r, RecyclerView.ViewHolder from, RecyclerView.ViewHolder to) {
+                int f = from.getBindingAdapterPosition();
+                int t = to.getBindingAdapterPosition();
+                if (f < 0 || t < 0) return false;
+                Collections.swap(songs, f, t);
+                oa.notifyItemMoved(f, t);
+                moved = true;
+                return true;
+            }
+
+            @Override
+            public void onSwiped(RecyclerView.ViewHolder vh, int dir) {
+            }
+
+            @Override
+            public boolean isLongPressDragEnabled() {
+                return false; // 길게 누르기는 '빼기'로 씀, 끌기는 ≡ 손잡이로
+            }
+
+            @Override
+            public void onSelectedChanged(RecyclerView.ViewHolder vh, int state) {
+                super.onSelectedChanged(vh, state);
+                if (vh != null && state == ItemTouchHelper.ACTION_STATE_DRAG) {
+                    vh.itemView.setBackgroundColor(CARD);
+                    vh.itemView.setElevation(dp(6));
+                }
+            }
+
+            @Override
+            public void clearView(RecyclerView r, RecyclerView.ViewHolder vh) {
+                super.clearView(r, vh);
+                vh.itemView.setElevation(0);
+                ripple(vh.itemView, false);
+                if (moved) {
+                    moved = false;
+                    savePlaylistSongs(name, songs);
+                }
+            }
         });
-        p.addView(lv, new LinearLayout.LayoutParams(
+        helper.attachToRecyclerView(rv);
+        oa.touch = helper;
+        p.addView(rv, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
         detailPage = p;
         return p;
@@ -1389,6 +1439,103 @@ public class MusicActivity extends Activity implements MusicService.Controls {
         InputMethodManager imm = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
         if (imm != null) imm.hideSoftInputFromWindow(searchBox.getWindowToken(), 0);
         searchBox.clearFocus();
+    }
+
+    // ---------------- 플레이리스트 상세 (순서 바꾸기 가능) ----------------
+
+    private class OrderHolder extends RecyclerView.ViewHolder {
+        final ImageView img;
+        final TextView t1, t2;
+        final ImageView handle;
+
+        OrderHolder(LinearLayout row, ImageView img, TextView t1, TextView t2, ImageView handle) {
+            super(row);
+            this.img = img;
+            this.t1 = t1;
+            this.t2 = t2;
+            this.handle = handle;
+        }
+    }
+
+    private class OrderAdapter extends RecyclerView.Adapter<OrderHolder> {
+        final String name;
+        final List<Song> songs;
+        ItemTouchHelper touch;
+
+        OrderAdapter(String name, List<Song> songs) {
+            this.name = name;
+            this.songs = songs;
+        }
+
+        @Override
+        public OrderHolder onCreateViewHolder(ViewGroup parent, int viewType) {
+            LinearLayout row = new LinearLayout(MusicActivity.this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(0, dp(7), 0, dp(7));
+            row.setLayoutParams(new RecyclerView.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            ripple(row, false);
+            ImageView img = thumb(56, 56, 4);
+            row.addView(img);
+            LinearLayout texts = new LinearLayout(MusicActivity.this);
+            texts.setOrientation(LinearLayout.VERTICAL);
+            texts.setPadding(dp(12), 0, dp(4), 0);
+            TextView t1 = text("", 15, TEXT, false);
+            t1.setMaxLines(2);
+            t1.setEllipsize(TextUtils.TruncateAt.END);
+            TextView t2 = text("", 13, SUB, false);
+            t2.setSingleLine(true);
+            t2.setEllipsize(TextUtils.TruncateAt.END);
+            t2.setPadding(0, dp(2), 0, 0);
+            texts.addView(t1);
+            texts.addView(t2);
+            row.addView(texts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            ImageView handle = icon(R.drawable.ic_m_drag, 44, SUB, null);
+            row.addView(handle);
+            return new OrderHolder(row, img, t1, t2, handle);
+        }
+
+        @Override
+        public void onBindViewHolder(final OrderHolder h, int position) {
+            Song s = songs.get(position);
+            Song now = current();
+            boolean playingThis = now != null && now.id.equals(s.id);
+            h.t1.setText(s.title);
+            h.t1.setTextColor(playingThis ? ACCENT : TEXT);
+            h.t2.setText(s.dur.isEmpty() ? s.artist : s.artist + " · " + s.dur);
+            h.img.setImageDrawable(null);
+            loadImage(s.thumb(), h.img);
+            h.itemView.setOnClickListener(v -> {
+                int pos = h.getBindingAdapterPosition();
+                if (pos >= 0) playList(songs, pos);
+            });
+            h.itemView.setOnLongClickListener(v -> {
+                final int pos = h.getBindingAdapterPosition();
+                if (pos < 0) return true;
+                dlg().setTitle("플레이리스트에서 뺄까요?")
+                        .setMessage(songs.get(pos).title)
+                        .setPositiveButton("빼기", (d, w) -> {
+                            songs.remove(pos);
+                            savePlaylistSongs(name, songs);
+                            showPage(buildPlaylistDetail(name));
+                        })
+                        .setNegativeButton("취소", null)
+                        .show();
+                return true;
+            });
+            h.handle.setOnTouchListener((v, e) -> {
+                if (e.getActionMasked() == MotionEvent.ACTION_DOWN && touch != null) {
+                    touch.startDrag(h);
+                }
+                return false;
+            });
+        }
+
+        @Override
+        public int getItemCount() {
+            return songs.size();
+        }
     }
 
     // ---------------- 노래 목록 ----------------
