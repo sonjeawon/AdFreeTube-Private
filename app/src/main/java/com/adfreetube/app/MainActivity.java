@@ -42,6 +42,9 @@ import java.util.Collections;
 
 public class MainActivity extends Activity {
 
+    private static final int YT_BG = 0xFF0F0F0F;
+    private View loadBar;
+
     private FrameLayout root;
     private WebView webView;
     private WebChromeClient chromeClient;
@@ -55,7 +58,7 @@ public class MainActivity extends Activity {
     private FrameLayout miniBox;
     private WebView miniWeb;
     private View miniOverlay;
-    private TextView miniClose;
+    private View miniClose;
     private String miniUrl;
     private int miniFullW, miniFullH;
     private volatile float mvx, mvy, mvw, mvh;
@@ -70,8 +73,11 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
 
+        getWindow().setStatusBarColor(YT_BG);
+        getWindow().setNavigationBarColor(YT_BG);
+
         root = new FrameLayout(this);
-        root.setBackgroundColor(0xFF000000);
+        root.setBackgroundColor(YT_BG);
         setContentView(root);
         // PIP 창 크기를 바꿀 때마다 영상이 창에 꽉 맞게 다시 계산
         root.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
@@ -84,12 +90,31 @@ public class MainActivity extends Activity {
         root.addView(webView, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
+        // 페이지 불러오는 동안 위쪽 빨간 로딩 줄
+        loadBar = new View(this);
+        loadBar.setBackgroundColor(0xFFFF0033);
+        loadBar.setPivotX(0);
+        loadBar.setScaleX(0);
+        root.addView(loadBar, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(3), Gravity.TOP));
+
         if (BuildConfig.DESKTOP) {
             injectJs = "window.__aftDesktop=true;" + injectJs;
         }
         setupWebView(webView, new Bridge(), injectJs);
 
         chromeClient = new WebChromeClient() {
+            @Override
+            public void onProgressChanged(WebView view, int progress) {
+                if (progress >= 100) {
+                    loadBar.animate().alpha(0f).setDuration(250).start();
+                } else {
+                    loadBar.animate().cancel();
+                    loadBar.setAlpha(1f);
+                    loadBar.setScaleX(Math.max(0.05f, progress / 100f));
+                }
+            }
+
             @Override
             public void onShowCustomView(View view, CustomViewCallback callback) {
                 if (customView != null) {
@@ -423,18 +448,27 @@ public class MainActivity extends Activity {
         miniBox.addView(miniOverlay, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-        miniClose = new TextView(this);
-        miniClose.setText("✕");
-        miniClose.setTextColor(0xFFFFFFFF);
-        miniClose.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
-        miniClose.setGravity(Gravity.CENTER);
-        miniClose.setBackgroundColor(0x88000000);
-        miniClose.setOnClickListener(v -> closeMini());
+        android.widget.ImageView close = new android.widget.ImageView(this);
+        close.setImageResource(R.drawable.ic_m_close);
+        close.setPadding(dp(5), dp(5), dp(5), dp(5));
+        android.graphics.drawable.GradientDrawable cbg = new android.graphics.drawable.GradientDrawable();
+        cbg.setShape(android.graphics.drawable.GradientDrawable.OVAL);
+        cbg.setColor(0x99000000);
+        close.setBackground(cbg);
+        close.setOnClickListener(v -> closeMini());
+        miniClose = close;
         FrameLayout.LayoutParams clp = new FrameLayout.LayoutParams(
-                dp(32), dp(32), Gravity.TOP | Gravity.END);
+                dp(28), dp(28), Gravity.TOP | Gravity.END);
+        clp.topMargin = dp(6);
+        clp.rightMargin = dp(6);
         miniBox.addView(miniClose, clp);
 
         miniBox.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> applyMiniZoom());
+
+        // 아래에서 부드럽게 올라오기
+        miniBox.setAlpha(0f);
+        miniBox.setTranslationY(dp(40));
+        miniBox.animate().alpha(1f).translationY(0).setDuration(220).start();
     }
 
     private void applyMiniZoom() {
