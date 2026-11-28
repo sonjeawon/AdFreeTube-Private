@@ -26,6 +26,44 @@
     } catch (e) {}
   }
 
+  // ---------- 광고 원천 차단: 유튜브가 보내는 영상 정보에서 광고 목록을 지움 ----------
+  var AD_KEYS = ['adPlacements', 'playerAds', 'adSlots', 'adBreakHeartbeatParams'];
+  function pruneAds(o, depth) {
+    if (!o || typeof o !== 'object' || (depth || 0) > 3) return o;
+    try {
+      if (Array.isArray(o)) {
+        for (var i = 0; i < o.length; i++) pruneAds(o[i], (depth || 0) + 1);
+        return o;
+      }
+      for (var k = 0; k < AD_KEYS.length; k++) {
+        if (AD_KEYS[k] in o) delete o[AD_KEYS[k]];
+      }
+      if (o.playerResponse) pruneAds(o.playerResponse, (depth || 0) + 1);
+      if (o.response) pruneAds(o.response, (depth || 0) + 1);
+    } catch (e) {}
+    return o;
+  }
+  try {
+    var origParse = JSON.parse;
+    JSON.parse = function () {
+      return pruneAds(origParse.apply(this, arguments), 0);
+    };
+  } catch (e) {}
+  try {
+    var origJson = Response.prototype.json;
+    Response.prototype.json = function () {
+      return origJson.apply(this, arguments).then(function (o) { return pruneAds(o, 0); });
+    };
+  } catch (e) {}
+  try {
+    var initPR;
+    Object.defineProperty(window, 'ytInitialPlayerResponse', {
+      configurable: true,
+      get: function () { return initPR; },
+      set: function (v) { initPR = pruneAds(v, 0); }
+    });
+  } catch (e) {}
+
   // ---------- 1. 화면 꺼져도 재생: 페이지가 항상 "보이는 중"이라고 믿게 함 ----------
   try {
     Object.defineProperty(Document.prototype, 'hidden', { get: function () { return false; }, configurable: true });
@@ -44,6 +82,35 @@
     window.addEventListener(name, blockPageEvent, true);
     document.addEventListener(name, blockPageEvent, true);
   });
+
+  // ---------- 광고 중인지 판별 (유튜브가 표시 방식을 바꿔도 잡히게 여러 기준) ----------
+  var AD_MARKERS = [
+    '.ytp-ad-player-overlay', '.ytp-ad-player-overlay-layout', '.ytp-ad-badge',
+    '.ytp-ad-simple-ad-badge', '.ytp-ad-preview-container', '.ytp-ad-duration-remaining',
+    '.ytp-ad-skip-button', '.ytp-ad-skip-button-modern', '.ytp-skip-ad-button',
+    '.ytp-ad-skip-button-slot', '[class*="ad-badge"]', '[class*="skip-ad"]',
+    '[class*="ad-countdown"]', '.ytp-ad-text'
+  ].join(',');
+  function adPlayerEl() {
+    var p = document.querySelector('.ad-showing, .ad-interrupting');
+    if (p) return p;
+    var mp = document.getElementById('movie_player') || document.querySelector('.html5-video-player');
+    if (mp && mp.querySelector(AD_MARKERS)) return mp;
+    return null;
+  }
+  window.__aftAdPlayer = adPlayerEl;
+
+  // 플레이어 안에서 "건너뛰기 / Skip" 글자가 있는 버튼을 찾아 누름
+  function clickSkipByText(player) {
+    if (!player) return;
+    var els = player.querySelectorAll('button, [role="button"], .ytp-ad-skip-button-container, [class*="skip"]');
+    for (var i = 0; i < els.length; i++) {
+      var t = (els[i].innerText || els[i].getAttribute('aria-label') || '').replace(/\s+/g, '');
+      if (/건너뛰기|광고건너뛰기|^Skip|SkipAd|Skip$/i.test(t)) {
+        try { els[i].click(); } catch (e) {}
+      }
+    }
+  }
 
   // ---------- 2. 광고 영역 숨기기 + PIP 화면 ----------
   var CSS = [
@@ -108,7 +175,9 @@
     '.ytp-ad-skip-button',
     '.ytp-ad-skip-button-modern',
     '.ytp-skip-ad-button',
-    '.ytp-ad-skip-button-container button'
+    '.ytp-ad-skip-button-container button',
+    '.ytp-skip-ad-button',
+    '.ytp-ad-skip-button-slot button'
   ].join(',');
 
   var bg = false;        // 앱이 백그라운드/PIP 상태인지
@@ -131,10 +200,17 @@
   var origPause = HTMLMediaElement.prototype.pause;
   HTMLMediaElement.prototype.pause = function () {
     if (bg && wantPlay && isMain(this) && Date.now() - lastTouch > 1500 &&
-        !document.querySelector('.ad-showing, .ad-interrupting')) {
+        !adPlayerEl()) {
       return;
     }
     return origPause.apply(this, arguments);
+  };
+
+  // 앱 버튼(알림창, 블루투스 등)으로 누른 일시정지는 항상 허용
+  window.__aftPauseNow = function () {
+    wantPlay = false;
+    var v = mainVideo();
+    if (v) { try { origPause.call(v); } catch (e) {} }
   };
 
   // PIP 창을 닫았을 때는 진짜로 멈춤
@@ -202,7 +278,7 @@
 
   function trackWatch() {
     if (window.__aftMini || !isWatchUrl(location.href)) return;
-    if (document.querySelector('.ad-showing, .ad-interrupting')) return;
+    if (adPlayerEl()) return;
     var v = mainVideo();
     if (!v) return;
     lastWatchUrl = location.href;
@@ -249,7 +325,7 @@
     if (!isWatchUrl(location.href)) return;
     if (location.href !== lastWatchHref) { lastWatchHref = location.href; watchStart = Date.now(); }
     if (Date.now() - watchStart > 6000) return;
-    if (document.querySelector('.ad-showing, .ad-interrupting')) return;
+    if (adPlayerEl()) return;
     var v = mainVideo();
     if (!v || mutedByUs) return;
     var mp = document.getElementById('movie_player');
@@ -286,11 +362,12 @@
 
     var videos = document.querySelectorAll('video');
     for (var i = 0; i < videos.length; i++) hookVideo(videos[i]);
-    var adPlayer = document.querySelector('.ad-showing, .ad-interrupting');
+    var adPlayer = adPlayerEl();
     var v = (adPlayer && adPlayer.querySelector('video')) || mainVideo();
 
     var skip = document.querySelector(SKIP_BUTTONS);
     if (skip) { try { skip.click(); } catch (e) {} }
+    if (adPlayer) clickSkipByText(adPlayer);
 
     if (v && adPlayer) {
       if (!v.muted) { v.muted = true; mutedByUs = true; }

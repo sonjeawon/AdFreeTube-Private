@@ -4,6 +4,7 @@ import android.Manifest;
 import android.app.Activity;
 import android.app.PictureInPictureParams;
 import android.content.Intent;
+import android.content.pm.ActivityInfo;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
 import android.graphics.Outline;
@@ -101,6 +102,10 @@ public class MainActivity extends Activity {
                         ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
                 webView.setVisibility(View.GONE);
                 setSystemBarsHidden(true);
+                // 가로 영상이면 전체화면 때 가로로 돌림 (세로 영상은 그대로)
+                if (!isInPictureInPictureMode() && !(vw > 0 && vh > vw)) {
+                    setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
+                }
             }
 
             @Override
@@ -110,6 +115,7 @@ public class MainActivity extends Activity {
                 customView = null;
                 webView.setVisibility(View.VISIBLE);
                 setSystemBarsHidden(false);
+                setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
                 if (customViewCallback != null) customViewCallback.onCustomViewHidden();
                 customViewCallback = null;
             }
