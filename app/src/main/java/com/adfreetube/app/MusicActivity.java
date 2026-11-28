@@ -3,6 +3,11 @@ package com.adfreetube.app;
 import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.bluetooth.BluetoothAdapter;
+import android.bluetooth.BluetoothDevice;
+import android.bluetooth.BluetoothManager;
+import android.net.Uri;
+import android.provider.Settings;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -155,6 +160,9 @@ public class MusicActivity extends Activity implements MusicService.Controls {
     private boolean isPlaying = false;
     private double curT = 0, durT = 0;
     private long lastServiceUpdate = 0;
+    private long lastSave = 0;
+    private double resumeT = 0;     // 다시 켰을 때 이어서 재생할 위치
+    private boolean pageLoaded = false; // 현재 곡 페이지를 불러왔는지
 
     private String injectJs = "";
     private String musicJs = "";
@@ -229,6 +237,13 @@ public class MusicActivity extends Activity implements MusicService.Controls {
         MusicService.controls = this;
         startForegroundService(new Intent(this, MusicService.class));
         updateShuffleRepeat();
+        restoreState();
+
+        if (getIntent() != null && getIntent().getBooleanExtra("autoplay", false)) {
+            // 차 연결로 켜진 경우: 재생하고 화면은 뒤로 보냄 (내비 등 가리지 않게)
+            ctlAutoPlay();
+            ui.postDelayed(() -> moveTaskToBack(true), 4000);
+        }
     }
 
     // ---------------- 웹뷰 설정 ----------------
@@ -390,19 +405,27 @@ public class MusicActivity extends Activity implements MusicService.Controls {
     }
 
     private void playCurrent() {
+        playCurrentAt(0);
+    }
+
+    private void playCurrentAt(double startT) {
         Song s = current();
         if (s == null) return;
         expectedId = s.id;
-        curT = 0;
+        curT = startT;
         durT = 0;
-        player.loadUrl("https://m.youtube.com/watch?v=" + s.id);
+        int st = (int) startT;
+        player.loadUrl("https://m.youtube.com/watch?v=" + s.id + (st > 0 ? "&t=" + st + "s" : ""));
+        pageLoaded = true;
+        resumeT = 0;
+        saveState();
         isPlaying = true;
         showSongInfo(s);
         MusicService.title = s.title;
         MusicService.artist = s.artist;
         MusicService.art = null;
         MusicService.playing = true;
-        MusicService.posMs = 0;
+        MusicService.posMs = (long) (startT * 1000);
         MusicService.durMs = 0;
         MusicService.update();
         loadBitmap(s.bigThumb(), bmp -> {
@@ -455,6 +478,10 @@ public class MusicActivity extends Activity implements MusicService.Controls {
 
     private void play() {
         if (current() == null) return;
+        if (!pageLoaded) {
+            playCurrentAt(resumeT);
+            return;
+        }
         player.evaluateJavascript("window.__mp && window.__mp.play()", null);
         isPlaying = true;
         updatePlayButtons();
@@ -531,6 +558,135 @@ public class MusicActivity extends Activity implements MusicService.Controls {
         ui.post(() -> seekTo(ms / 1000.0));
     }
 
+    @Override
+    public void ctlAutoPlay() {
+        // 블루투스 소리 연결이 잡힐 때까지 잠깐 기다렸다가 재생
+        ui.postDelayed(() -> {
+            if (!isPlaying && current() != null) play();
+        }, 2500);
+    }
+
+    // ---------------- 마지막 상태 저장/복원 ----------------
+
+    private void saveState() {
+        lastSave = System.currentTimeMillis();
+        if (queue.isEmpty()) return;
+        JSONArray q = new JSONArray();
+        for (Song x : queue) q.put(x.toJson());
+        JSONArray o = new JSONArray();
+        for (int v : order) o.put(v);
+        prefs.edit()
+                .putString("last_queue", q.toString())
+                .putString("last_order", o.toString())
+                .putInt("last_pos", pos)
+                .putFloat("last_t", (float) curT)
+                .apply();
+    }
+
+    private void restoreState() {
+        try {
+            JSONArray q = new JSONArray(prefs.getString("last_queue", "[]"));
+            JSONArray o = new JSONArray(prefs.getString("last_order", "[]"));
+            if (q.length() == 0 || o.length() != q.length()) return;
+            queue.clear();
+            for (int i = 0; i < q.length(); i++) queue.add(Song.fromJson(q.getJSONObject(i)));
+            order = new int[o.length()];
+            for (int i = 0; i < o.length(); i++) order[i] = o.getInt(i);
+            pos = Math.max(0, Math.min(prefs.getInt("last_pos", 0), order.length - 1));
+            resumeT = prefs.getFloat("last_t", 0);
+            curT = resumeT;
+            pageLoaded = false;
+            isPlaying = false;
+            Song s = current();
+            if (s == null) return;
+            expectedId = s.id;
+            showSongInfo(s);
+            pCur.setText(fmt(resumeT));
+            MusicService.title = s.title;
+            MusicService.artist = s.artist;
+            MusicService.playing = false;
+            MusicService.posMs = (long) (resumeT * 1000);
+            MusicService.update();
+        } catch (Exception ignored) {
+        }
+    }
+
+    // ---------------- 차 자동 재생 설정 ----------------
+
+    private void carSettings() {
+        if (Build.VERSION.SDK_INT >= 31
+                && checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT)
+                != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{Manifest.permission.BLUETOOTH_CONNECT}, 2);
+            return;
+        }
+        BluetoothManager bm = getSystemService(BluetoothManager.class);
+        BluetoothAdapter ad = bm != null ? bm.getAdapter() : null;
+        if (ad == null || !ad.isEnabled()) {
+            toast("블루투스를 먼저 켜주세요");
+            return;
+        }
+        final List<String> addrs = new ArrayList<>();
+        final List<String> names = new ArrayList<>();
+        String saved = prefs.getString("car_addr", "");
+        try {
+            for (BluetoothDevice d : ad.getBondedDevices()) {
+                String n = d.getName() == null ? d.getAddress() : d.getName();
+                addrs.add(d.getAddress());
+                names.add(d.getAddress().equalsIgnoreCase(saved) ? n + "  ✓ 등록됨" : n);
+            }
+        } catch (SecurityException e) {
+            toast("블루투스 권한이 필요해요");
+            return;
+        }
+        names.add("자동 재생 끄기");
+        dlg().setTitle("차 블루투스 고르기")
+                .setItems(names.toArray(new String[0]), (d, which) -> {
+                    if (which >= addrs.size()) {
+                        prefs.edit().remove("car_addr").remove("car_name").apply();
+                        toast("차 자동 재생을 껐어요");
+                        return;
+                    }
+                    prefs.edit().putString("car_addr", addrs.get(which))
+                            .putString("car_name", names.get(which)).apply();
+                    toast("등록했어요. 이 기기에 연결되면 자동으로 재생돼요");
+                    askOverlayPermission();
+                })
+                .setNegativeButton("취소", null)
+                .show();
+    }
+
+    private void askOverlayPermission() {
+        if (Settings.canDrawOverlays(this)) return;
+        dlg().setTitle("권한 하나만 허용해 주세요")
+                .setMessage("앱을 꺼둔 상태에서도 차에 연결되면 자동으로 켜지려면 "
+                        + "'다른 앱 위에 표시' 권한이 필요해요.\n\n"
+                        + "다음 화면에서 AdFreeMusic을 허용으로 바꿔주세요.")
+                .setPositiveButton("설정 열기", (d, w) -> {
+                    try {
+                        startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                Uri.parse("package:" + getPackageName())));
+                    } catch (Exception ignored) {
+                    }
+                })
+                .setNegativeButton("나중에", null)
+                .show();
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int code, String[] perms, int[] results) {
+        super.onRequestPermissionsResult(code, perms, results);
+        if (code == 2 && results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED) {
+            carSettings();
+        }
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        if (intent != null && intent.getBooleanExtra("autoplay", false)) ctlAutoPlay();
+    }
+
     private class PlayerBridge {
         @JavascriptInterface
         public void setPlaying(boolean p) {
@@ -583,6 +739,7 @@ public class MusicActivity extends Activity implements MusicService.Controls {
         }
         updatePlayButtons();
         if (changed || System.currentTimeMillis() - lastServiceUpdate > 5000) pushService();
+        if (System.currentTimeMillis() - lastSave > 10000) saveState();
     }
 
     private static String fmt(double sec) {
@@ -894,7 +1051,12 @@ public class MusicActivity extends Activity implements MusicService.Controls {
         p.setOrientation(LinearLayout.VERTICAL);
         p.setPadding(dp(16), dp(16), dp(16), 0);
 
-        p.addView(header("검색"));
+        LinearLayout head = new LinearLayout(this);
+        head.setOrientation(LinearLayout.HORIZONTAL);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        head.addView(header("검색"), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        head.addView(icon(R.drawable.ic_m_car, 44, TEXT, v -> carSettings()));
+        p.addView(head);
 
         // 검색창: 흰 알약 + 돋보기
         LinearLayout bar = new LinearLayout(this);
@@ -1652,6 +1814,7 @@ public class MusicActivity extends Activity implements MusicService.Controls {
     @Override
     protected void onPause() {
         super.onPause();
+        saveState();
         // 백그라운드에서도 재생 유지 (웹뷰를 멈추지 않음)
         player.evaluateJavascript("window.__aftBg && window.__aftBg(true)", null);
     }

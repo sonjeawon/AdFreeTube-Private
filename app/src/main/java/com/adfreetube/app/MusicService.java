@@ -5,7 +5,11 @@ import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
+import android.content.BroadcastReceiver;
+import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
+import android.media.AudioManager;
 import android.content.pm.ServiceInfo;
 import android.graphics.Bitmap;
 import android.graphics.drawable.Icon;
@@ -29,6 +33,8 @@ public class MusicService extends Service {
         void ctlPrev();
 
         void ctlSeek(long ms);
+
+        void ctlAutoPlay();
     }
 
     static Controls controls;
@@ -50,6 +56,16 @@ public class MusicService extends Service {
     static long durMs;
 
     private MediaSession session;
+
+    // 블루투스/이어폰 연결이 끊겨서 폰 스피커로 바뀌려 하면 멈춤
+    private final BroadcastReceiver noisy = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context c, Intent i) {
+            if (AudioManager.ACTION_AUDIO_BECOMING_NOISY.equals(i.getAction()) && controls != null) {
+                controls.ctlPause();
+            }
+        }
+    };
     private PowerManager.WakeLock wakeLock;
 
     static void update() {
@@ -96,6 +112,13 @@ public class MusicService extends Service {
         session.setSessionActivity(PendingIntent.getActivity(this, 0, open,
                 PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT));
         session.setActive(true);
+
+        IntentFilter f = new IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY);
+        if (Build.VERSION.SDK_INT >= 33) {
+            registerReceiver(noisy, f, Context.RECEIVER_NOT_EXPORTED);
+        } else {
+            registerReceiver(noisy, f);
+        }
 
         PowerManager pm = getSystemService(PowerManager.class);
         wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "AdFreeMusic:play");
@@ -211,6 +234,10 @@ public class MusicService extends Service {
 
     @Override
     public void onDestroy() {
+        try {
+            unregisterReceiver(noisy);
+        } catch (Exception ignored) {
+        }
         if (wakeLock != null && wakeLock.isHeld()) wakeLock.release();
         if (session != null) {
             session.setActive(false);
