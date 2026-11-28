@@ -367,12 +367,20 @@ public class MainActivity extends Activity {
         return u + (u.contains("?") ? "&" : "?") + "t=" + t + "s";
     }
 
+    private static String stripPlaylist(String url) {
+        String u = url.replaceAll("([?&])(list|index|pp|start_radio|playnext)=[^&]*&?", "$1");
+        u = u.replaceAll("([?&])(list|index|pp|start_radio|playnext)=[^&]*&?", "$1");
+        if (u.endsWith("&") || u.endsWith("?")) u = u.substring(0, u.length() - 1);
+        return u;
+    }
+
     private void openMini(String watchUrl, int t) {
         if (miniBox == null) createMini();
         miniUrl = watchUrl;
         mvx = mvy = mvw = mvh = 0;
         applyMiniZoom();
-        miniWeb.loadUrl(withTime(watchUrl, t));
+        // 작은 창에서는 재생목록 없이 영상만 (재생목록 칸 때문에 화면이 밀리지 않게)
+        miniWeb.loadUrl(withTime(stripPlaylist(watchUrl), t));
     }
 
     private void createMini() {

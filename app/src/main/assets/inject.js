@@ -67,6 +67,11 @@
     '.ytp-ad-player-overlay-layout'
   ].join(',') + '{display:none !important;}';
 
+  if (window.__aftMini) {
+    // 작은 창 페이지는 스크롤 고정 (영상이 화면 밖으로 밀리지 않게)
+    CSS += 'html,body{overflow:hidden !important;}';
+  }
+
   function ensureStyle() {
     if (document.getElementById('__aft_style')) return;
     var parent = document.head || document.documentElement;
@@ -273,6 +278,7 @@
 
   function tick() {
     ensureStyle();
+    if (window.__aftMini && (window.scrollY || window.scrollX)) window.scrollTo(0, 0);
     if (!bg) reportRect();
     checkNav();
     trackWatch();
