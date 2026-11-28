@@ -130,11 +130,13 @@ public class MusicActivity extends Activity implements MusicService.Controls {
 
     private LinearLayout miniBar;
     private ImageView miniArt;
-    private TextView miniTitle, miniArtist, miniPlay;
+    private TextView miniTitle, miniArtist;
+    private ImageView miniPlay;
 
     private View playerPage;
     private ImageView bigArt;
-    private TextView pTitle, pArtist, pCur, pDur, pPlay, pShuffle, pRepeat, pStatus;
+    private TextView pTitle, pArtist, pCur, pDur, pStatus;
+    private ImageView pPlay, pShuffle, pRepeat;
     private SeekBar seek;
     private boolean userSeeking = false;
 
@@ -170,6 +172,9 @@ public class MusicActivity extends Activity implements MusicService.Controls {
 
         injectJs = loadAsset("inject.js");
         musicJs = loadAsset("music.js");
+
+        getWindow().setStatusBarColor(BG);
+        getWindow().setNavigationBarColor(0xFF000000);
 
         root = new FrameLayout(this);
         root.setBackgroundColor(BG);
@@ -565,6 +570,7 @@ public class MusicActivity extends Activity implements MusicService.Controls {
             }
             pCur.setText(fmt(t));
             pDur.setText(fmt(d));
+            if (miniProgress != null) miniProgress.setScaleX(d > 0 ? (float) (t / d) : 0f);
         }
         boolean changed = playing != isPlaying;
         // 앱이 멈춘 상태로 원하는데 아직 재생 중이면 상태는 앱 기준으로 유지
@@ -649,7 +655,7 @@ public class MusicActivity extends Activity implements MusicService.Controls {
         final EditText et = new EditText(this);
         et.setHint("플레이리스트 이름");
         et.setInputType(InputType.TYPE_CLASS_TEXT);
-        new AlertDialog.Builder(this)
+        dlg()
                 .setTitle("새 플레이리스트")
                 .setView(et)
                 .setPositiveButton("만들기", (d, w) -> {
@@ -678,7 +684,7 @@ public class MusicActivity extends Activity implements MusicService.Controls {
         String[] items = new String[names.size() + 1];
         for (int i = 0; i < names.size(); i++) items[i] = names.get(i);
         items[names.size()] = "+ 새 플레이리스트";
-        new AlertDialog.Builder(this)
+        dlg()
                 .setTitle("플레이리스트에 담기")
                 .setItems(items, (d, which) -> {
                     if (which < names.size()) {
@@ -705,13 +711,13 @@ public class MusicActivity extends Activity implements MusicService.Controls {
             if (text.trim().isEmpty()) text = "이 영상에는 가사나 설명이 없어요.";
             TextView tv = new TextView(this);
             tv.setText(text);
-            tv.setTextColor(0xFF222222);
+            tv.setTextColor(0xFFEEEEEE);
             tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
             tv.setTextIsSelectable(true);
             tv.setPadding(dp(20), dp(12), dp(20), dp(12));
             ScrollView sv = new ScrollView(this);
             sv.addView(tv);
-            new AlertDialog.Builder(this)
+            dlg()
                     .setTitle("가사 / 설명")
                     .setView(sv)
                     .setPositiveButton("닫기", null)
@@ -721,9 +727,15 @@ public class MusicActivity extends Activity implements MusicService.Controls {
 
     // ---------------- 화면 만들기 ----------------
 
+    private static final int CARD = 0xFF2A2A2A;
+
     private int dp(float v) {
         return Math.round(TypedValue.applyDimension(
                 TypedValue.COMPLEX_UNIT_DIP, v, getResources().getDisplayMetrics()));
+    }
+
+    private AlertDialog.Builder dlg() {
+        return new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert);
     }
 
     private TextView text(String s, float sp, int color, boolean bold) {
@@ -735,75 +747,157 @@ public class MusicActivity extends Activity implements MusicService.Controls {
         return t;
     }
 
-    private TextView button(String s, View.OnClickListener l) {
-        TextView b = text(s, 15, TEXT, true);
+    private void ripple(View v, boolean borderless) {
+        TypedValue tv = new TypedValue();
+        getTheme().resolveAttribute(borderless
+                ? android.R.attr.selectableItemBackgroundBorderless
+                : android.R.attr.selectableItemBackground, tv, true);
+        v.setBackgroundResource(tv.resourceId);
+    }
+
+    private static GradientDrawable round(int color, float radiusPx) {
+        GradientDrawable g = new GradientDrawable();
+        g.setColor(color);
+        g.setCornerRadius(radiusPx);
+        return g;
+    }
+
+    // 알약 모양 버튼 (filled = 초록 배경)
+    private TextView button(String s, boolean filled, View.OnClickListener l) {
+        TextView b = text(s, 14, filled ? 0xFF000000 : TEXT, true);
         b.setGravity(Gravity.CENTER);
-        b.setPadding(dp(14), dp(10), dp(14), dp(10));
-        GradientDrawable bg = new GradientDrawable();
-        bg.setColor(SURFACE);
-        bg.setCornerRadius(dp(20));
-        b.setBackground(bg);
+        b.setPadding(dp(18), dp(10), dp(18), dp(10));
+        if (filled) {
+            b.setBackground(round(ACCENT, dp(22)));
+        } else {
+            GradientDrawable g = round(0x00000000, dp(22));
+            g.setStroke(dp(1), 0xFF777777);
+            b.setBackground(g);
+        }
         b.setOnClickListener(l);
         return b;
     }
 
-    private TextView iconButton(String s, float sp, View.OnClickListener l) {
-        TextView b = text(s, sp, TEXT, false);
-        b.setGravity(Gravity.CENTER);
-        b.setPadding(dp(10), dp(6), dp(10), dp(6));
-        b.setOnClickListener(l);
-        return b;
+    private TextView button(String s, View.OnClickListener l) {
+        return button(s, false, l);
+    }
+
+    private ImageView icon(int res, int sizeDp, int color, View.OnClickListener l) {
+        ImageView iv = new ImageView(this);
+        iv.setImageResource(res);
+        iv.setColorFilter(color);
+        iv.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        int pad = dp(sizeDp * 0.22f);
+        iv.setPadding(pad, pad, pad, pad);
+        iv.setLayoutParams(new LinearLayout.LayoutParams(dp(sizeDp), dp(sizeDp)));
+        if (l != null) {
+            ripple(iv, true);
+            iv.setOnClickListener(l);
+        }
+        return iv;
+    }
+
+    private void roundClip(View v, final float radiusPx) {
+        v.setOutlineProvider(new android.view.ViewOutlineProvider() {
+            @Override
+            public void getOutline(View view, android.graphics.Outline o) {
+                o.setRoundRect(0, 0, view.getWidth(), view.getHeight(), radiusPx);
+            }
+        });
+        v.setClipToOutline(true);
+    }
+
+    private ImageView thumb(int wDp, int hDp, float radiusDp) {
+        ImageView iv = new ImageView(this);
+        iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        iv.setBackgroundColor(CARD);
+        iv.setLayoutParams(new LinearLayout.LayoutParams(dp(wDp), dp(hDp)));
+        roundClip(iv, dp(radiusDp));
+        return iv;
+    }
+
+    private TextView header(String s) {
+        TextView t = text(s, 26, TEXT, true);
+        t.setPadding(0, dp(8), 0, dp(4));
+        return t;
     }
 
     private void showPage(View page) {
         pages.removeAllViews();
         pages.addView(page, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        boolean s = page == searchPage;
         if (tabSearch != null) {
-            tabSearch.setTextColor(page == searchPage ? ACCENT : SUB);
-            tabLists.setTextColor(page == searchPage ? SUB : ACCENT);
+            tabSearch.setTextColor(s ? TEXT : SUB);
+            tabLists.setTextColor(s ? SUB : TEXT);
+            tabSearchIcon.setColorFilter(s ? TEXT : SUB);
+            tabListsIcon.setColorFilter(s ? SUB : TEXT);
         }
+    }
+
+    private ImageView tabSearchIcon, tabListsIcon;
+
+    private View tab(int iconRes, String label, View.OnClickListener l, boolean first) {
+        LinearLayout t = new LinearLayout(this);
+        t.setOrientation(LinearLayout.VERTICAL);
+        t.setGravity(Gravity.CENTER);
+        ripple(t, false);
+        t.setOnClickListener(l);
+        ImageView iv = icon(iconRes, 26, SUB, null);
+        iv.setPadding(0, 0, 0, 0);
+        t.addView(iv);
+        TextView tv = text(label, 11, SUB, true);
+        tv.setGravity(Gravity.CENTER);
+        t.addView(tv);
+        if (first) {
+            tabSearchIcon = iv;
+            tabSearch = tv;
+        } else {
+            tabListsIcon = iv;
+            tabLists = tv;
+        }
+        return t;
     }
 
     private View buildTabs() {
         LinearLayout tabs = new LinearLayout(this);
         tabs.setOrientation(LinearLayout.HORIZONTAL);
         tabs.setBackgroundColor(0xFF000000);
-        tabSearch = iconButton("검색", 15, v -> showPage(searchPage));
-        tabLists = iconButton("플레이리스트", 15, v -> {
+        tabs.setPadding(0, dp(6), 0, dp(6));
+        tabs.addView(tab(R.drawable.ic_m_search, "검색", v -> showPage(searchPage), true),
+                new LinearLayout.LayoutParams(0, dp(52), 1f));
+        tabs.addView(tab(R.drawable.ic_m_library, "내 플레이리스트", v -> {
             playlistsAdapter.notifyDataSetChanged();
             showPage(playlistsPage);
-        });
-        tabs.addView(tabSearch, new LinearLayout.LayoutParams(0, dp(52), 1f));
-        tabs.addView(tabLists, new LinearLayout.LayoutParams(0, dp(52), 1f));
+        }, false), new LinearLayout.LayoutParams(0, dp(52), 1f));
         return tabs;
     }
 
     private View buildSearchPage() {
         LinearLayout p = new LinearLayout(this);
         p.setOrientation(LinearLayout.VERTICAL);
-        p.setPadding(dp(12), dp(12), dp(12), 0);
+        p.setPadding(dp(16), dp(16), dp(16), 0);
 
-        TextView title = text("AdFreeMusic", 24, TEXT, true);
-        p.addView(title);
+        p.addView(header("검색"));
 
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(0, dp(10), 0, dp(6));
+        // 검색창: 흰 알약 + 돋보기
+        LinearLayout bar = new LinearLayout(this);
+        bar.setOrientation(LinearLayout.HORIZONTAL);
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        bar.setBackground(round(0xFFFFFFFF, dp(10)));
+        bar.setPadding(dp(6), 0, dp(10), 0);
+        bar.addView(icon(R.drawable.ic_m_search, 40, 0xFF121212, v -> doSearch()));
 
         searchBox = new EditText(this);
-        searchBox.setHint("노래, 가수 검색");
-        searchBox.setHintTextColor(SUB);
-        searchBox.setTextColor(TEXT);
+        searchBox.setHint("어떤 노래를 듣고 싶으세요?");
+        searchBox.setHintTextColor(0xFF777777);
+        searchBox.setTextColor(0xFF121212);
+        searchBox.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
         searchBox.setSingleLine(true);
+        searchBox.setBackground(null);
         searchBox.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
         searchBox.setInputType(InputType.TYPE_CLASS_TEXT);
-        GradientDrawable sbg = new GradientDrawable();
-        sbg.setColor(SURFACE);
-        sbg.setCornerRadius(dp(10));
-        searchBox.setBackground(sbg);
-        searchBox.setPadding(dp(14), dp(10), dp(14), dp(10));
+        searchBox.setPadding(dp(4), dp(12), dp(4), dp(12));
         searchBox.setOnEditorActionListener((v, actionId, event) -> {
             boolean enter = event != null && event.getKeyCode() == KeyEvent.KEYCODE_ENTER
                     && event.getAction() == KeyEvent.ACTION_DOWN;
@@ -813,25 +907,24 @@ public class MusicActivity extends Activity implements MusicService.Controls {
             }
             return false;
         });
-        row.addView(searchBox, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        TextView go = button("검색", v -> doSearch());
-        LinearLayout.LayoutParams glp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        glp.leftMargin = dp(8);
-        row.addView(go, glp);
-        p.addView(row);
+        bar.addView(searchBox, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        blp.topMargin = dp(8);
+        p.addView(bar, blp);
 
         searchStatus = text("", 14, SUB, false);
-        searchStatus.setPadding(0, dp(8), 0, dp(8));
+        searchStatus.setPadding(0, dp(12), 0, dp(4));
         searchStatus.setVisibility(View.GONE);
         p.addView(searchStatus);
 
-        TextView hint = text("곡을 누르면 재생, 길게 누르면 플레이리스트에 담기", 12, SUB, false);
-        hint.setPadding(0, 0, 0, dp(6));
+        TextView hint = text("곡을 누르면 재생 · 길게 누르면 플레이리스트에 담기", 12, SUB, false);
+        hint.setPadding(0, dp(10), 0, dp(6));
         p.addView(hint);
 
         ListView lv = new ListView(this);
         lv.setDivider(null);
+        lv.setSelector(android.R.color.transparent);
         resultAdapter = new SongAdapter(results);
         lv.setAdapter(resultAdapter);
         lv.setOnItemClickListener((parent, view, position, id) -> playList(results, position));
@@ -847,20 +940,23 @@ public class MusicActivity extends Activity implements MusicService.Controls {
     private View buildPlaylistsPage() {
         LinearLayout p = new LinearLayout(this);
         p.setOrientation(LinearLayout.VERTICAL);
-        p.setPadding(dp(12), dp(12), dp(12), 0);
-        p.addView(text("플레이리스트", 24, TEXT, true));
+        p.setPadding(dp(16), dp(16), dp(16), 0);
 
-        TextView add = button("+ 새 플레이리스트", v -> createPlaylist(null));
-        LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        alp.topMargin = dp(10);
-        alp.bottomMargin = dp(10);
-        p.addView(add, alp);
+        LinearLayout head = new LinearLayout(this);
+        head.setOrientation(LinearLayout.HORIZONTAL);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        head.addView(header("내 플레이리스트"),
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        head.addView(button("+ 새로 만들기", v -> createPlaylist(null)));
+        p.addView(head);
 
-        p.addView(text("누르면 열기, 길게 누르면 삭제", 12, SUB, false));
+        TextView hint = text("누르면 열기 · 길게 누르면 삭제", 12, SUB, false);
+        hint.setPadding(0, dp(4), 0, dp(10));
+        p.addView(hint);
 
         ListView lv = new ListView(this);
         lv.setDivider(null);
+        lv.setSelector(android.R.color.transparent);
         playlistsAdapter = new BaseAdapter() {
             List<String> names = new ArrayList<>();
 
@@ -888,11 +984,32 @@ public class MusicActivity extends Activity implements MusicService.Controls {
             @Override
             public View getView(int i, View convert, ViewGroup parent) {
                 LinearLayout row = new LinearLayout(MusicActivity.this);
-                row.setOrientation(LinearLayout.VERTICAL);
-                row.setPadding(dp(4), dp(14), dp(4), dp(14));
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                row.setGravity(Gravity.CENTER_VERTICAL);
+                row.setPadding(0, dp(8), 0, dp(8));
+                ripple(row, false);
                 String n = names.get(i);
-                row.addView(text(n, 17, TEXT, true));
-                row.addView(text(playlistSongs(n).size() + "곡", 13, SUB, false));
+                List<Song> songs = playlistSongs(n);
+
+                ImageView cover = thumb(60, 60, 6);
+                if (songs.isEmpty()) {
+                    cover.setImageResource(R.drawable.ic_m_note);
+                    cover.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+                    cover.setColorFilter(SUB);
+                } else {
+                    loadImage(songs.get(0).thumb(), cover);
+                }
+                row.addView(cover);
+
+                LinearLayout texts = new LinearLayout(MusicActivity.this);
+                texts.setOrientation(LinearLayout.VERTICAL);
+                texts.setPadding(dp(14), 0, 0, 0);
+                TextView t1 = text(n, 16, TEXT, true);
+                t1.setSingleLine(true);
+                t1.setEllipsize(TextUtils.TruncateAt.END);
+                texts.addView(t1);
+                texts.addView(text("플레이리스트 · " + songs.size() + "곡", 13, SUB, false));
+                row.addView(texts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
                 return row;
             }
         };
@@ -902,8 +1019,7 @@ public class MusicActivity extends Activity implements MusicService.Controls {
                 showPage(buildPlaylistDetail((String) playlistsAdapter.getItem(position))));
         lv.setOnItemLongClickListener((parent, view, position, id) -> {
             final String n = (String) playlistsAdapter.getItem(position);
-            new AlertDialog.Builder(this)
-                    .setTitle("'" + n + "' 삭제할까요?")
+            dlg().setTitle("'" + n + "' 삭제할까요?")
                     .setPositiveButton("삭제", (d, w) -> {
                         JSONObject all = loadPlaylists();
                         all.remove(n);
@@ -919,27 +1035,49 @@ public class MusicActivity extends Activity implements MusicService.Controls {
     }
 
     private View detailPage;
+    private SongAdapter detailAdapter;
 
     private View buildPlaylistDetail(final String name) {
         LinearLayout p = new LinearLayout(this);
         p.setOrientation(LinearLayout.VERTICAL);
-        p.setPadding(dp(12), dp(12), dp(12), 0);
+        p.setPadding(dp(16), dp(8), dp(16), 0);
 
-        LinearLayout head = new LinearLayout(this);
-        head.setOrientation(LinearLayout.HORIZONTAL);
-        head.setGravity(Gravity.CENTER_VERTICAL);
-        head.addView(iconButton("←", 22, v -> showPage(playlistsPage)));
-        TextView t = text(name, 22, TEXT, true);
-        t.setSingleLine(true);
-        t.setEllipsize(TextUtils.TruncateAt.END);
-        head.addView(t, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        p.addView(head);
+        LinearLayout top = new LinearLayout(this);
+        top.setOrientation(LinearLayout.HORIZONTAL);
+        top.addView(icon(R.drawable.ic_m_back, 44, TEXT, v -> showPage(playlistsPage)));
+        p.addView(top);
 
         final List<Song> songs = playlistSongs(name);
+
+        // 커버 + 이름
+        LinearLayout info = new LinearLayout(this);
+        info.setOrientation(LinearLayout.HORIZONTAL);
+        info.setGravity(Gravity.CENTER_VERTICAL);
+        info.setPadding(0, dp(4), 0, dp(12));
+        ImageView cover = thumb(110, 110, 8);
+        if (songs.isEmpty()) {
+            cover.setImageResource(R.drawable.ic_m_note);
+            cover.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+            cover.setColorFilter(SUB);
+        } else {
+            loadImage(songs.get(0).bigThumb(), cover);
+        }
+        info.addView(cover);
+        LinearLayout texts = new LinearLayout(this);
+        texts.setOrientation(LinearLayout.VERTICAL);
+        texts.setPadding(dp(16), 0, 0, 0);
+        TextView t = text(name, 24, TEXT, true);
+        t.setMaxLines(2);
+        t.setEllipsize(TextUtils.TruncateAt.END);
+        texts.addView(t);
+        texts.addView(text(songs.size() + "곡", 13, SUB, false));
+        info.addView(texts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        p.addView(info);
+
         LinearLayout actions = new LinearLayout(this);
         actions.setOrientation(LinearLayout.HORIZONTAL);
-        actions.setPadding(0, dp(10), 0, dp(10));
-        actions.addView(button("▶ 전체 재생", v -> playList(songs, 0)));
+        actions.setPadding(0, 0, 0, dp(10));
+        actions.addView(button("▶  전체 재생", true, v -> playList(songs, 0)));
         TextView sh = button("셔플 재생", v -> {
             if (songs.isEmpty()) return;
             if (!shuffle) toggleShuffle();
@@ -947,21 +1085,21 @@ public class MusicActivity extends Activity implements MusicService.Controls {
         });
         LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        slp.leftMargin = dp(8);
+        slp.leftMargin = dp(10);
         actions.addView(sh, slp);
         p.addView(actions);
 
         p.addView(text(songs.isEmpty() ? "아직 노래가 없어요. 검색에서 곡을 길게 눌러 담아보세요."
-                : "누르면 재생, 길게 누르면 빼기", 12, SUB, false));
+                : "누르면 재생 · 길게 누르면 빼기", 12, SUB, false));
 
         ListView lv = new ListView(this);
         lv.setDivider(null);
-        final SongAdapter ad = new SongAdapter(songs);
-        lv.setAdapter(ad);
+        lv.setSelector(android.R.color.transparent);
+        detailAdapter = new SongAdapter(songs);
+        lv.setAdapter(detailAdapter);
         lv.setOnItemClickListener((parent, view, position, id) -> playList(songs, position));
         lv.setOnItemLongClickListener((parent, view, position, id) -> {
-            new AlertDialog.Builder(this)
-                    .setTitle("플레이리스트에서 뺄까요?")
+            dlg().setTitle("플레이리스트에서 뺄까요?")
                     .setMessage(songs.get(position).title)
                     .setPositiveButton("빼기", (d, w) -> {
                         removeFromPlaylist(name, position);
@@ -977,18 +1115,29 @@ public class MusicActivity extends Activity implements MusicService.Controls {
         return p;
     }
 
-    private View buildMiniBar() {
-        miniBar = new LinearLayout(this);
-        miniBar.setOrientation(LinearLayout.HORIZONTAL);
-        miniBar.setGravity(Gravity.CENTER_VERTICAL);
-        miniBar.setBackgroundColor(SURFACE);
-        miniBar.setPadding(dp(8), dp(6), dp(4), dp(6));
-        miniBar.setVisibility(View.GONE);
-        miniBar.setOnClickListener(v -> showPlayer(true));
+    private View miniProgress;
 
-        miniArt = new ImageView(this);
-        miniArt.setScaleType(ImageView.ScaleType.CENTER_CROP);
-        miniBar.addView(miniArt, new LinearLayout.LayoutParams(dp(48), dp(48)));
+    private View buildMiniBar() {
+        // 둥근 카드 + 아래쪽 얇은 진행선
+        FrameLayout outer = new FrameLayout(this);
+        outer.setPadding(dp(8), dp(4), dp(8), dp(4));
+        outer.setVisibility(View.GONE);
+        miniBar = new LinearLayout(this);  // 보이기/숨기기는 outer로
+        FrameLayout card = new FrameLayout(this);
+        card.setBackground(round(CARD, dp(8)));
+        roundClip(card, dp(8));
+        outer.addView(card);
+
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(8), dp(8), dp(4), dp(8));
+        ripple(row, false);
+        row.setOnClickListener(v -> showPlayer(true));
+        card.addView(row);
+
+        miniArt = thumb(44, 44, 4);
+        row.addView(miniArt);
 
         LinearLayout texts = new LinearLayout(this);
         texts.setOrientation(LinearLayout.VERTICAL);
@@ -1001,46 +1150,100 @@ public class MusicActivity extends Activity implements MusicService.Controls {
         miniArtist.setEllipsize(TextUtils.TruncateAt.END);
         texts.addView(miniTitle);
         texts.addView(miniArtist);
-        miniBar.addView(texts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        row.addView(texts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        miniPlay = iconButton("⏸", 24, v -> togglePlay());
-        miniBar.addView(miniPlay);
-        miniBar.addView(iconButton("⏭", 24, v -> next(false)));
-        return miniBar;
+        miniPlay = icon(R.drawable.ic_m_pause, 44, TEXT, v -> togglePlay());
+        row.addView(miniPlay);
+        row.addView(icon(R.drawable.ic_m_next, 44, TEXT, v -> next(false)));
+
+        miniProgress = new View(this);
+        miniProgress.setBackgroundColor(TEXT);
+        miniProgress.setPivotX(0);
+        miniProgress.setScaleX(0);
+        FrameLayout.LayoutParams plp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(2), Gravity.BOTTOM);
+        plp.leftMargin = dp(8);
+        plp.rightMargin = dp(8);
+        card.addView(miniProgress, plp);
+
+        miniOuter = outer;
+        return outer;
     }
 
+    private View miniOuter;
+    private View playerBg;
+    private TextView pTitleSmall;
+
     private View buildPlayerPage() {
+        FrameLayout frame = new FrameLayout(this);
+        frame.setClickable(true);
+        frame.setBackgroundColor(BG);
+        playerBg = new View(this);
+        frame.addView(playerBg, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
         LinearLayout p = new LinearLayout(this);
         p.setOrientation(LinearLayout.VERTICAL);
-        p.setBackgroundColor(BG);
-        p.setClickable(true);
-        p.setPadding(dp(24), dp(16), dp(24), dp(24));
+        p.setPadding(dp(24), dp(12), dp(24), dp(24));
+        frame.addView(p, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
+        // 위: 내리기 버튼 + 가운데 "지금 재생 중"
         LinearLayout top = new LinearLayout(this);
         top.setOrientation(LinearLayout.HORIZONTAL);
-        top.addView(iconButton("⌄", 28, v -> showPlayer(false)));
+        top.setGravity(Gravity.CENTER_VERTICAL);
+        top.addView(icon(R.drawable.ic_m_down, 44, TEXT, v -> showPlayer(false)));
+        pTitleSmall = text("지금 재생 중", 12, TEXT, true);
+        pTitleSmall.setGravity(Gravity.CENTER);
+        top.addView(pTitleSmall, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        View spacer = new View(this);
+        top.addView(spacer, new LinearLayout.LayoutParams(dp(44), dp(44)));
         p.addView(top);
 
+        // 앨범아트 (정사각형, 둥근 모서리)
+        int sw = getResources().getDisplayMetrics().widthPixels - dp(48);
+        int sh = getResources().getDisplayMetrics().heightPixels;
+        int size = Math.min(sw, Math.round(sh * 0.42f));
+        FrameLayout artBox = new FrameLayout(this);
+        LinearLayout.LayoutParams abl = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
+        p.addView(artBox, abl);
         bigArt = new ImageView(this);
         bigArt.setScaleType(ImageView.ScaleType.CENTER_CROP);
-        int w = getResources().getDisplayMetrics().widthPixels - dp(48);
-        LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(w, Math.round(w * 9f / 16f));
-        alp.topMargin = dp(24);
-        p.addView(bigArt, alp);
+        bigArt.setBackgroundColor(CARD);
+        bigArt.setElevation(dp(12));
+        roundClip(bigArt, dp(10));
+        artBox.addView(bigArt, new FrameLayout.LayoutParams(size, size, Gravity.CENTER));
 
-        pTitle = text("", 22, TEXT, true);
-        pTitle.setPadding(0, dp(24), 0, dp(4));
+        // 제목 + 담기
+        LinearLayout titleRow = new LinearLayout(this);
+        titleRow.setOrientation(LinearLayout.HORIZONTAL);
+        titleRow.setGravity(Gravity.CENTER_VERTICAL);
+        titleRow.setPadding(0, dp(16), 0, 0);
+        LinearLayout tt = new LinearLayout(this);
+        tt.setOrientation(LinearLayout.VERTICAL);
+        pTitle = text("", 21, TEXT, true);
         pTitle.setMaxLines(2);
         pTitle.setEllipsize(TextUtils.TruncateAt.END);
-        p.addView(pTitle);
+        tt.addView(pTitle);
         pArtist = text("", 15, SUB, false);
-        p.addView(pArtist);
+        pArtist.setSingleLine(true);
+        pArtist.setEllipsize(TextUtils.TruncateAt.END);
+        pArtist.setPadding(0, dp(2), 0, 0);
+        tt.addView(pArtist);
+        titleRow.addView(tt, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        titleRow.addView(icon(R.drawable.ic_m_add, 44, TEXT, v -> choosePlaylistFor(current())));
+        p.addView(titleRow);
 
         pStatus = text("", 13, ACCENT, false);
-        pStatus.setPadding(0, dp(6), 0, 0);
+        pStatus.setPadding(0, dp(4), 0, 0);
         p.addView(pStatus);
 
         seek = new SeekBar(this);
+        seek.setProgressTintList(android.content.res.ColorStateList.valueOf(TEXT));
+        seek.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(0xFF777777));
+        seek.setThumbTintList(android.content.res.ColorStateList.valueOf(TEXT));
+        seek.setPadding(dp(4), dp(8), dp(4), dp(8));
         seek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override
             public void onProgressChanged(SeekBar sb, int progress, boolean fromUser) {
@@ -1060,11 +1263,12 @@ public class MusicActivity extends Activity implements MusicService.Controls {
         });
         LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        slp.topMargin = dp(16);
+        slp.topMargin = dp(8);
         p.addView(seek, slp);
 
         LinearLayout times = new LinearLayout(this);
         times.setOrientation(LinearLayout.HORIZONTAL);
+        times.setPadding(dp(4), 0, dp(4), 0);
         pCur = text("0:00", 12, SUB, false);
         pDur = text("0:00", 12, SUB, false);
         pDur.setGravity(Gravity.END);
@@ -1072,39 +1276,72 @@ public class MusicActivity extends Activity implements MusicService.Controls {
         times.addView(pDur, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         p.addView(times);
 
+        // 재생 버튼 줄
         LinearLayout ctl = new LinearLayout(this);
         ctl.setOrientation(LinearLayout.HORIZONTAL);
-        ctl.setGravity(Gravity.CENTER);
-        ctl.setPadding(0, dp(16), 0, dp(16));
-        pShuffle = iconButton("🔀", 22, v -> toggleShuffle());
-        pPlay = iconButton("⏸", 40, v -> togglePlay());
-        pRepeat = iconButton("🔁", 22, v -> toggleRepeat());
-        ctl.addView(pShuffle, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        ctl.addView(iconButton("⏮", 30, v -> prev()), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        ctl.addView(pPlay, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.3f));
-        ctl.addView(iconButton("⏭", 30, v -> next(false)), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        ctl.addView(pRepeat, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        ctl.setGravity(Gravity.CENTER_VERTICAL);
+        ctl.setPadding(0, dp(12), 0, dp(12));
+        pShuffle = icon(R.drawable.ic_m_shuffle, 44, SUB, v -> toggleShuffle());
+        pRepeat = icon(R.drawable.ic_m_repeat, 44, SUB, v -> toggleRepeat());
+        pPlay = icon(R.drawable.ic_m_pause, 72, 0xFF000000, v -> togglePlay());
+        GradientDrawable circle = new GradientDrawable();
+        circle.setShape(GradientDrawable.OVAL);
+        circle.setColor(TEXT);
+        pPlay.setBackground(circle);
+        int pp = dp(16);
+        pPlay.setPadding(pp, pp, pp, pp);
+
+        ctl.addView(pShuffle);
+        ctl.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1f));
+        ctl.addView(icon(R.drawable.ic_m_prev, 56, TEXT, v -> prev()));
+        ctl.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1f));
+        ctl.addView(pPlay);
+        ctl.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1f));
+        ctl.addView(icon(R.drawable.ic_m_next, 56, TEXT, v -> next(false)));
+        ctl.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1f));
+        ctl.addView(pRepeat);
         p.addView(ctl);
 
+        // 아래: 가사
         LinearLayout extra = new LinearLayout(this);
         extra.setOrientation(LinearLayout.HORIZONTAL);
         extra.setGravity(Gravity.CENTER);
-        extra.addView(button("가사", v -> showLyrics()));
-        TextView add = button("+ 담기", v -> choosePlaylistFor(current()));
-        LinearLayout.LayoutParams elp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        elp.leftMargin = dp(12);
-        extra.addView(add, elp);
+        TextView lyrics = button("가사 보기", v -> showLyrics());
+        extra.addView(lyrics);
         p.addView(extra);
-        return p;
+        return frame;
     }
 
     private void showPlayer(boolean show) {
-        playerPage.setVisibility(show ? View.VISIBLE : View.GONE);
+        if (show) {
+            playerPage.setVisibility(View.VISIBLE);
+            playerPage.setTranslationY(playerPage.getHeight() > 0 ? playerPage.getHeight() : dp(600));
+            playerPage.animate().translationY(0).setDuration(220).start();
+        } else {
+            playerPage.animate().translationY(playerPage.getHeight()).setDuration(200)
+                    .withEndAction(() -> playerPage.setVisibility(View.GONE)).start();
+        }
+    }
+
+    // 앨범 사진의 평균 색으로 재생 화면 배경을 칠함
+    private void applyArtColor(Bitmap b) {
+        int c = BG;
+        try {
+            Bitmap one = Bitmap.createScaledBitmap(b, 1, 1, true);
+            c = one.getPixel(0, 0);
+        } catch (Exception ignored) {
+        }
+        float[] hsv = new float[3];
+        android.graphics.Color.colorToHSV(c, hsv);
+        hsv[2] = Math.min(hsv[2], 0.45f);
+        hsv[1] = Math.min(1f, hsv[1] * 1.2f);
+        int top = android.graphics.Color.HSVToColor(hsv);
+        playerBg.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{top, BG}));
     }
 
     private void showSongInfo(Song s) {
-        miniBar.setVisibility(View.VISIBLE);
+        miniOuter.setVisibility(View.VISIBLE);
         miniTitle.setText(s.title);
         miniArtist.setText(s.artist);
         pTitle.setText(s.title);
@@ -1112,25 +1349,34 @@ public class MusicActivity extends Activity implements MusicService.Controls {
         pCur.setText("0:00");
         pDur.setText(s.dur.isEmpty() ? "0:00" : s.dur);
         seek.setProgress(0);
+        miniProgress.setScaleX(0);
         miniArt.setImageDrawable(null);
         bigArt.setImageDrawable(null);
         loadImage(s.thumb(), miniArt);
-        loadImage(s.bigThumb(), bigArt);
+        final String url = s.bigThumb();
+        bigArt.setTag(url);
+        loadBitmap(url, b -> {
+            if (url.equals(bigArt.getTag())) {
+                bigArt.setImageBitmap(b);
+                applyArtColor(b);
+            }
+        });
         updatePlayButtons();
+        if (resultAdapter != null) resultAdapter.notifyDataSetChanged();
+        if (detailAdapter != null) detailAdapter.notifyDataSetChanged();
     }
 
     private void updatePlayButtons() {
-        String icon = isPlaying ? "⏸" : "▶";
-        if (miniPlay != null) miniPlay.setText(icon);
-        if (pPlay != null) pPlay.setText(icon);
+        int res = isPlaying ? R.drawable.ic_m_pause : R.drawable.ic_m_play;
+        if (miniPlay != null) miniPlay.setImageResource(res);
+        if (pPlay != null) pPlay.setImageResource(res);
     }
 
     private void updateShuffleRepeat() {
         if (pShuffle == null) return;
-        pShuffle.setTextColor(shuffle ? ACCENT : SUB);
-        pShuffle.setAlpha(shuffle ? 1f : 0.5f);
-        pRepeat.setText(repeat == 2 ? "🔂" : "🔁");
-        pRepeat.setAlpha(repeat == 0 ? 0.5f : 1f);
+        pShuffle.setColorFilter(shuffle ? ACCENT : SUB);
+        pRepeat.setImageResource(repeat == 2 ? R.drawable.ic_m_repeat_one : R.drawable.ic_m_repeat);
+        pRepeat.setColorFilter(repeat == 0 ? SUB : ACCENT);
         String msg = repeat == 0 ? "반복 끔" : repeat == 1 ? "전체 반복" : "한 곡 반복";
         pRepeat.setContentDescription(msg);
     }
@@ -1184,26 +1430,30 @@ public class MusicActivity extends Activity implements MusicService.Controls {
                 row = new LinearLayout(MusicActivity.this);
                 row.setOrientation(LinearLayout.HORIZONTAL);
                 row.setGravity(Gravity.CENTER_VERTICAL);
-                row.setPadding(0, dp(6), 0, dp(6));
-                img = new ImageView(MusicActivity.this);
-                img.setScaleType(ImageView.ScaleType.CENTER_CROP);
-                row.addView(img, new LinearLayout.LayoutParams(dp(96), dp(54)));
+                row.setPadding(0, dp(7), 0, dp(7));
+                ripple(row, false);
+                img = thumb(56, 56, 4);
+                row.addView(img);
                 LinearLayout texts = new LinearLayout(MusicActivity.this);
                 texts.setOrientation(LinearLayout.VERTICAL);
-                texts.setPadding(dp(10), 0, 0, 0);
+                texts.setPadding(dp(12), 0, 0, 0);
                 t1 = text("", 15, TEXT, false);
                 t1.setMaxLines(2);
                 t1.setEllipsize(TextUtils.TruncateAt.END);
-                t2 = text("", 12, SUB, false);
+                t2 = text("", 13, SUB, false);
                 t2.setSingleLine(true);
                 t2.setEllipsize(TextUtils.TruncateAt.END);
+                t2.setPadding(0, dp(2), 0, 0);
                 texts.addView(t1);
                 texts.addView(t2);
                 row.addView(texts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
                 row.setTag(new Object[]{img, t1, t2});
             }
             Song s = list.get(i);
+            Song now = current();
+            boolean playingThis = now != null && now.id.equals(s.id);
             t1.setText(s.title);
+            t1.setTextColor(playingThis ? ACCENT : TEXT);
             t2.setText(s.dur.isEmpty() ? s.artist : s.artist + " · " + s.dur);
             img.setImageDrawable(null);
             loadImage(s.thumb(), img);

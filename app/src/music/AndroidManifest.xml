@@ -3,6 +3,7 @@
     <application>
         <activity
             android:name="com.adfreetube.app.MusicActivity"
+            android:icon="@mipmap/ic_launcher"
             android:exported="true"
             android:launchMode="singleTask"
             android:windowSoftInputMode="adjustResize"
