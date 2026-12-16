@@ -68,6 +68,17 @@
     }
   };
 
+  // ---------- 곡이 끝났는지 여러 기준으로 판단 ----------
+  // 유튜브는 끝나도 'ended' 신호 없이 처음으로 되감거나 멈추는 경우가 있음
+  var endedSent = false;
+  var lastT = 0;
+  function sendEnded(v) {
+    if (endedSent) return;
+    endedSent = true;
+    var d = (v && isFinite(v.duration)) ? v.duration : 0;
+    if (window.AFT && window.AFT.onEnded) window.AFT.onEnded(curId(), d);
+  }
+
   var hooked = null;
   setInterval(function () {
     var v = vid();
@@ -75,13 +86,25 @@
     if (hooked !== v) {
       hooked = v;
       v.addEventListener('ended', function () {
-        if (!isAd() && window.AFT && window.AFT.onEnded) window.AFT.onEnded(curId());
+        if (!isAd()) sendEnded(v);
       });
     }
     var ad = isAd();
-    if (!ad) forceLowQuality();
-    // 자동 재생이 안 됐거나 유튜브가 멈췄으면 다시 재생
-    if (window.__mpWant && v.paused && !v.ended && v.readyState >= 2) {
+    if (!ad) {
+      forceLowQuality();
+      var d = v.duration, t = v.currentTime || 0;
+      if (isFinite(d) && d > 0) {
+        var mp = document.getElementById('movie_player');
+        var st = -2;
+        try { if (mp && mp.getPlayerState) st = mp.getPlayerState(); } catch (e) {}
+        if (st === 0 || v.ended || (t >= d - 0.8 && v.paused)) sendEnded(v);
+        // 끝 부근에서 갑자기 처음으로 되감김 = 끝난 것
+        if (d > 15 && lastT > d - 4 && t < 3) sendEnded(v);
+      }
+      lastT = t;
+    }
+    // 자동 재생이 안 됐거나 유튜브가 멈췄으면 다시 재생 (곡이 끝났으면 안 함)
+    if (window.__mpWant && !endedSent && v.paused && !v.ended && v.readyState >= 2) {
       try { var p = v.play(); if (p && p.catch) p.catch(function () {}); } catch (e) {}
     }
     if (window.AFT && window.AFT.onState) {

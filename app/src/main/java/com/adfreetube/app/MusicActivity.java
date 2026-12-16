@@ -708,9 +708,14 @@ public class MusicActivity extends Activity implements MusicService.Controls {
         }
 
         @JavascriptInterface
-        public void onEnded(String id) {
+        public void onEnded(String id, double d) {
             ui.post(() -> {
-                if (id != null && id.equals(expectedId)) next(true);
+                if (id == null || !id.equals(expectedId)) return;
+                // 광고 끝을 곡 끝으로 착각하지 않게 곡 길이와 비교
+                Song cur = current();
+                int known = cur != null ? parseDur(cur.dur) : 0;
+                if (known > 0 && d > 0 && Math.abs(d - known) > 8) return;
+                next(true);
             });
         }
     }
@@ -752,6 +757,18 @@ public class MusicActivity extends Activity implements MusicService.Controls {
         updatePlayButtons();
         if (changed || System.currentTimeMillis() - lastServiceUpdate > 5000) pushService();
         if (System.currentTimeMillis() - lastSave > 10000) saveState();
+    }
+
+    // "3:28" / "1:02:03" → 초
+    private static int parseDur(String s) {
+        if (s == null || s.isEmpty()) return 0;
+        try {
+            int total = 0;
+            for (String part : s.trim().split(":")) total = total * 60 + Integer.parseInt(part.trim());
+            return total;
+        } catch (Exception e) {
+            return 0;
+        }
     }
 
     private static String fmt(double sec) {
