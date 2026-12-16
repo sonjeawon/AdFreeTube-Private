@@ -9,7 +9,11 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.media.AudioDeviceCallback;
+import android.media.AudioDeviceInfo;
 import android.media.AudioManager;
+import android.os.Handler;
+import android.os.Looper;
 import android.content.pm.ServiceInfo;
 import android.graphics.Bitmap;
 import android.graphics.drawable.Icon;
@@ -56,6 +60,28 @@ public class MusicService extends Service {
     static long durMs;
 
     private MediaSession session;
+
+    // 블루투스/이어폰 같은 출력 장치가 빠지면 멈춤 (끊김 신호가 안 와도 잡힘)
+    private final AudioDeviceCallback devCb = new AudioDeviceCallback() {
+        @Override
+        public void onAudioDevicesRemoved(AudioDeviceInfo[] removed) {
+            for (AudioDeviceInfo d : removed) {
+                if (!d.isSink()) continue;
+                int t = d.getType();
+                boolean external = t == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP
+                        || t == AudioDeviceInfo.TYPE_BLUETOOTH_SCO
+                        || t == AudioDeviceInfo.TYPE_WIRED_HEADSET
+                        || t == AudioDeviceInfo.TYPE_WIRED_HEADPHONES
+                        || t == AudioDeviceInfo.TYPE_USB_HEADSET
+                        || (Build.VERSION.SDK_INT >= 31
+                        && (t == AudioDeviceInfo.TYPE_BLE_HEADSET || t == AudioDeviceInfo.TYPE_BLE_SPEAKER));
+                if (external) {
+                    if (controls != null) controls.ctlPause();
+                    return;
+                }
+            }
+        }
+    };
 
     // 블루투스/이어폰 연결이 끊겨서 폰 스피커로 바뀌려 하면 멈춤
     private final BroadcastReceiver noisy = new BroadcastReceiver() {
@@ -113,9 +139,12 @@ public class MusicService extends Service {
                 PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT));
         session.setActive(true);
 
+        getSystemService(AudioManager.class).registerAudioDeviceCallback(
+                devCb, new Handler(Looper.getMainLooper()));
+
         IntentFilter f = new IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY);
         if (Build.VERSION.SDK_INT >= 33) {
-            registerReceiver(noisy, f, Context.RECEIVER_NOT_EXPORTED);
+            registerReceiver(noisy, f, Context.RECEIVER_EXPORTED);
         } else {
             registerReceiver(noisy, f);
         }
@@ -236,6 +265,10 @@ public class MusicService extends Service {
     public void onDestroy() {
         try {
             unregisterReceiver(noisy);
+        } catch (Exception ignored) {
+        }
+        try {
+            getSystemService(AudioManager.class).unregisterAudioDeviceCallback(devCb);
         } catch (Exception ignored) {
         }
         if (wakeLock != null && wakeLock.isHeld()) wakeLock.release();

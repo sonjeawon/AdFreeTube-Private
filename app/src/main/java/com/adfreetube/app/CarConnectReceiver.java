@@ -9,7 +9,10 @@ import android.content.Intent;
 public class CarConnectReceiver extends BroadcastReceiver {
     @Override
     public void onReceive(Context c, Intent i) {
-        if (i == null || !BluetoothDevice.ACTION_ACL_CONNECTED.equals(i.getAction())) return;
+        if (i == null) return;
+        boolean connected = BluetoothDevice.ACTION_ACL_CONNECTED.equals(i.getAction());
+        boolean disconnected = BluetoothDevice.ACTION_ACL_DISCONNECTED.equals(i.getAction());
+        if (!connected && !disconnected) return;
         BluetoothDevice d = i.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE);
         if (d == null) return;
         String saved = c.getSharedPreferences("music", Context.MODE_PRIVATE).getString("car_addr", "");
@@ -21,6 +24,12 @@ public class CarConnectReceiver extends BroadcastReceiver {
             return;
         }
         if (!saved.equalsIgnoreCase(addr)) return;
+
+        if (disconnected) {
+            // 차에서 내림 → 멈춤
+            if (MusicService.controls != null) MusicService.controls.ctlPause();
+            return;
+        }
 
         if (MusicService.controls != null) {
             // 앱이 이미 켜져 있음 → 바로 이어서 재생

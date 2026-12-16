@@ -158,6 +158,8 @@ public class MusicActivity extends Activity implements MusicService.Controls {
     private String expectedId = "";
     private String lastStateId = "";
     private boolean isPlaying = false;
+    private boolean wantPlaying = false; // 사용자가 원하는 상태 (멈춤이면 유튜브가 다시 틀어도 다시 멈춤)
+    private long lastForcePause = 0;
     private double curT = 0, durT = 0;
     private long lastServiceUpdate = 0;
     private long lastSave = 0;
@@ -417,6 +419,7 @@ public class MusicActivity extends Activity implements MusicService.Controls {
         int st = (int) startT;
         player.loadUrl("https://m.youtube.com/watch?v=" + s.id + (st > 0 ? "&t=" + st + "s" : ""));
         pageLoaded = true;
+        wantPlaying = true;
         resumeT = 0;
         saveState();
         isPlaying = true;
@@ -483,6 +486,7 @@ public class MusicActivity extends Activity implements MusicService.Controls {
             return;
         }
         player.evaluateJavascript("window.__mp && window.__mp.play()", null);
+        wantPlaying = true;
         isPlaying = true;
         updatePlayButtons();
         pushService();
@@ -490,6 +494,7 @@ public class MusicActivity extends Activity implements MusicService.Controls {
 
     private void pause() {
         player.evaluateJavascript("window.__mp && window.__mp.pause()", null);
+        wantPlaying = false;
         isPlaying = false;
         updatePlayButtons();
         pushService();
@@ -597,6 +602,7 @@ public class MusicActivity extends Activity implements MusicService.Controls {
             curT = resumeT;
             pageLoaded = false;
             isPlaying = false;
+            wantPlaying = false;
             Song s = current();
             if (s == null) return;
             expectedId = s.id;
@@ -732,11 +738,17 @@ public class MusicActivity extends Activity implements MusicService.Controls {
             pDur.setText(fmt(d));
             if (miniProgress != null) miniProgress.setScaleX(d > 0 ? (float) (t / d) : 0f);
         }
-        boolean changed = playing != isPlaying;
-        // 앱이 멈춘 상태로 원하는데 아직 재생 중이면 상태는 앱 기준으로 유지
-        if (playing || !isPlaying) {
-            isPlaying = playing;
+        // 멈춤을 원하는데 재생 중이면 → 다시 멈춤 (1초에 한 번)
+        if (!wantPlaying && playing && !ad) {
+            long now = System.currentTimeMillis();
+            if (now - lastForcePause > 1000) {
+                lastForcePause = now;
+                player.evaluateJavascript("window.__mp && window.__mp.pause()", null);
+            }
         }
+        boolean shown = wantPlaying && playing;
+        boolean changed = shown != isPlaying;
+        isPlaying = shown;
         updatePlayButtons();
         if (changed || System.currentTimeMillis() - lastServiceUpdate > 5000) pushService();
         if (System.currentTimeMillis() - lastSave > 10000) saveState();
