@@ -61,22 +61,44 @@ public class MusicService extends Service {
 
     private MediaSession session;
 
-    // 블루투스/이어폰 같은 출력 장치가 빠지면 멈춤 (끊김 신호가 안 와도 잡힘)
+    // 블루투스/이어폰 같은 출력 장치가 빠지면 멈춤.
+    // 단, 내비 안내 때처럼 잠깐 출력이 바뀌는 경우는 무시하려고
+    // 1.2초 뒤에 차/이어폰 연결이 정말 없어졌는지 다시 확인하고 멈춤.
+    private final Handler h = new Handler(Looper.getMainLooper());
+
+    private static boolean isExternal(int t) {
+        return t == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP
+                || t == AudioDeviceInfo.TYPE_WIRED_HEADSET
+                || t == AudioDeviceInfo.TYPE_WIRED_HEADPHONES
+                || t == AudioDeviceInfo.TYPE_USB_HEADSET
+                || (Build.VERSION.SDK_INT >= 31
+                && (t == AudioDeviceInfo.TYPE_BLE_HEADSET || t == AudioDeviceInfo.TYPE_BLE_SPEAKER));
+    }
+
+    private boolean hasExternalOutput() {
+        AudioManager am = getSystemService(AudioManager.class);
+        for (AudioDeviceInfo d : am.getDevices(AudioManager.GET_DEVICES_OUTPUTS)) {
+            if (isExternal(d.getType())) return true;
+        }
+        return false;
+    }
+
+    private final Runnable pauseCheck = () -> {
+        if (!hasExternalOutput() && controls != null) controls.ctlPause();
+    };
+
+    private void pauseIfReallyDisconnected() {
+        h.removeCallbacks(pauseCheck);
+        h.postDelayed(pauseCheck, 1200);
+    }
+
     private final AudioDeviceCallback devCb = new AudioDeviceCallback() {
         @Override
         public void onAudioDevicesRemoved(AudioDeviceInfo[] removed) {
             for (AudioDeviceInfo d : removed) {
-                if (!d.isSink()) continue;
-                int t = d.getType();
-                boolean external = t == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP
-                        || t == AudioDeviceInfo.TYPE_BLUETOOTH_SCO
-                        || t == AudioDeviceInfo.TYPE_WIRED_HEADSET
-                        || t == AudioDeviceInfo.TYPE_WIRED_HEADPHONES
-                        || t == AudioDeviceInfo.TYPE_USB_HEADSET
-                        || (Build.VERSION.SDK_INT >= 31
-                        && (t == AudioDeviceInfo.TYPE_BLE_HEADSET || t == AudioDeviceInfo.TYPE_BLE_SPEAKER));
-                if (external) {
-                    if (controls != null) controls.ctlPause();
+                if (d.isSink() && (isExternal(d.getType())
+                        || d.getType() == AudioDeviceInfo.TYPE_BLUETOOTH_SCO)) {
+                    pauseIfReallyDisconnected();
                     return;
                 }
             }
@@ -87,8 +109,8 @@ public class MusicService extends Service {
     private final BroadcastReceiver noisy = new BroadcastReceiver() {
         @Override
         public void onReceive(Context c, Intent i) {
-            if (AudioManager.ACTION_AUDIO_BECOMING_NOISY.equals(i.getAction()) && controls != null) {
-                controls.ctlPause();
+            if (AudioManager.ACTION_AUDIO_BECOMING_NOISY.equals(i.getAction())) {
+                pauseIfReallyDisconnected();
             }
         }
     };
@@ -263,6 +285,7 @@ public class MusicService extends Service {
 
     @Override
     public void onDestroy() {
+        h.removeCallbacks(pauseCheck);
         try {
             unregisterReceiver(noisy);
         } catch (Exception ignored) {
