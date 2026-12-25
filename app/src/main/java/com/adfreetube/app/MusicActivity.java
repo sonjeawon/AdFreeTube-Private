@@ -160,6 +160,16 @@ public class MusicActivity extends Activity implements MusicService.Controls {
     private boolean isPlaying = false;
     private boolean wantPlaying = false; // 사용자가 원하는 상태 (멈춤이면 유튜브가 다시 틀어도 다시 멈춤)
     private long lastForcePause = 0;
+    private long lastSpeakerCheck = 0;
+
+    // 폰 스피커로는 재생 안 하기 (기본 켜짐)
+    private boolean noSpeaker() {
+        return prefs.getBoolean("no_speaker", true);
+    }
+
+    private boolean speakerBlocked() {
+        return noSpeaker() && !MusicService.externalConnected(this);
+    }
     private double curT = 0, durT = 0;
     private long lastServiceUpdate = 0;
     private long lastSave = 0;
@@ -413,6 +423,23 @@ public class MusicActivity extends Activity implements MusicService.Controls {
     private void playCurrentAt(double startT) {
         Song s = current();
         if (s == null) return;
+        if (speakerBlocked()) {
+            // 곡은 골라두고, 차/이어폰 연결되면 재생
+            expectedId = s.id;
+            pageLoaded = false;
+            wantPlaying = false;
+            isPlaying = false;
+            resumeT = startT;
+            curT = startT;
+            showSongInfo(s);
+            saveState();
+            MusicService.title = s.title;
+            MusicService.artist = s.artist;
+            MusicService.playing = false;
+            MusicService.update();
+            toast("폰 스피커로는 재생 안 해요. 차나 이어폰에 연결해 주세요");
+            return;
+        }
         expectedId = s.id;
         curT = startT;
         durT = 0;
@@ -481,6 +508,10 @@ public class MusicActivity extends Activity implements MusicService.Controls {
 
     private void play() {
         if (current() == null) return;
+        if (speakerBlocked()) {
+            toast("폰 스피커로는 재생 안 해요. 차나 이어폰에 연결해 주세요");
+            return;
+        }
         if (!pageLoaded) {
             playCurrentAt(resumeT);
             return;
@@ -619,6 +650,27 @@ public class MusicActivity extends Activity implements MusicService.Controls {
 
     // ---------------- 차 자동 재생 설정 ----------------
 
+    private void carMenu() {
+        String car = prefs.getString("car_name", "");
+        String[] items = {
+                "차 블루투스 등록" + (car.isEmpty() ? "" : "  (" + car.replace("  ✓ 등록됨", "") + ")"),
+                "폰 스피커로 재생 안 하기:  " + (noSpeaker() ? "켜짐 ✓" : "꺼짐")
+        };
+        dlg().setTitle("차 / 재생 설정")
+                .setItems(items, (d, which) -> {
+                    if (which == 0) {
+                        carSettings();
+                    } else {
+                        boolean on = !noSpeaker();
+                        prefs.edit().putBoolean("no_speaker", on).apply();
+                        toast(on ? "이제 차나 이어폰에 연결됐을 때만 재생돼요"
+                                : "폰 스피커로도 재생돼요");
+                    }
+                })
+                .setNegativeButton("닫기", null)
+                .show();
+    }
+
     private void carSettings() {
         if (Build.VERSION.SDK_INT >= 31
                 && checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT)
@@ -742,6 +794,17 @@ public class MusicActivity extends Activity implements MusicService.Controls {
             pCur.setText(fmt(t));
             pDur.setText(fmt(d));
             if (miniProgress != null) miniProgress.setScaleX(d > 0 ? (float) (t / d) : 0f);
+        }
+        // 재생 중에 폰 스피커로 바뀌었으면 → 끔
+        if (wantPlaying && noSpeaker()) {
+            long now = System.currentTimeMillis();
+            if (now - lastSpeakerCheck > 1000) {
+                lastSpeakerCheck = now;
+                if (!MusicService.externalConnected(this)) {
+                    pause();
+                    return;
+                }
+            }
         }
         // 멈춤을 원하는데 재생 중이면 → 다시 멈춤 (1초에 한 번)
         if (!wantPlaying && playing && !ad) {
@@ -1084,7 +1147,7 @@ public class MusicActivity extends Activity implements MusicService.Controls {
         head.setOrientation(LinearLayout.HORIZONTAL);
         head.setGravity(Gravity.CENTER_VERTICAL);
         head.addView(header("검색"), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        head.addView(icon(R.drawable.ic_m_car, 44, TEXT, v -> carSettings()));
+        head.addView(icon(R.drawable.ic_m_car, 44, TEXT, v -> carMenu()));
         p.addView(head);
 
         // 검색창: 흰 알약 + 돋보기

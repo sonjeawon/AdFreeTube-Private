@@ -76,7 +76,13 @@ public class MusicService extends Service {
     }
 
     private boolean hasExternalOutput() {
-        AudioManager am = getSystemService(AudioManager.class);
+        return externalConnected(this);
+    }
+
+    // 차/이어폰 같은 외부 출력이 연결돼 있는지
+    static boolean externalConnected(Context c) {
+        AudioManager am = c.getSystemService(AudioManager.class);
+        if (am == null) return true;
         for (AudioDeviceInfo d : am.getDevices(AudioManager.GET_DEVICES_OUTPUTS)) {
             if (isExternal(d.getType())) return true;
         }
