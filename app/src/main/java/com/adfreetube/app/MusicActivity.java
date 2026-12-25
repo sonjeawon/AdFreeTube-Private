@@ -654,7 +654,7 @@ public class MusicActivity extends Activity implements MusicService.Controls {
         String car = prefs.getString("car_name", "");
         String[] items = {
                 "차 블루투스 등록" + (car.isEmpty() ? "" : "  (" + car.replace("  ✓ 등록됨", "") + ")"),
-                "폰 스피커로 재생 안 하기:  " + (noSpeaker() ? "켜짐 ✓" : "꺼짐")
+                "폰 스피커 소리:  " + (noSpeaker() ? "꺼짐 (차·이어폰에서만 재생)" : "켜짐")
         };
         dlg().setTitle("차 / 재생 설정")
                 .setItems(items, (d, which) -> {
